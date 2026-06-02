@@ -9,14 +9,15 @@ table! {
     build (id) {
         id -> Int4,
         version_id -> Int4,
-        firmware_id -> Int4,
         publisher_user_id -> Nullable<Int4>,
         checksum -> Nullable<Varchar>,
         extract_size -> Nullable<Int4>,
-        path -> Varchar,
+        path -> Nullable<Varchar>,
         md5 -> Nullable<Varchar>,
         insert_date -> Timestamp,
-        active -> Nullable<Bool>,
+        active -> Bool,
+        firmware_min_id -> Int4,
+        firmware_max_id -> Nullable<Int4>,
     }
 }
 
@@ -24,6 +25,19 @@ table! {
     build_architecture (build_id, architecture_id) {
         build_id -> Int4,
         architecture_id -> Int4,
+    }
+}
+
+table! {
+    buildmanifest (id) {
+        id -> Int4,
+        build_id -> Int4,
+        dependencies -> Nullable<Varchar>,
+        conf_dependencies -> Nullable<Text>,
+        conflicts -> Nullable<Varchar>,
+        conf_conflicts -> Nullable<Text>,
+        conf_privilege -> Nullable<Text>,
+        conf_resource -> Nullable<Text>,
     }
 }
 
@@ -50,7 +64,7 @@ table! {
         id -> Int4,
         build_id -> Int4,
         architecture_id -> Int4,
-        firmware_build -> BigInt,
+        firmware_build -> Int4,
         ip_address -> Varchar,
         user_agent -> Nullable<Varchar>,
         date -> Timestamp,
@@ -62,6 +76,8 @@ table! {
         id -> Int4,
         version -> Varchar,
         build -> Int4,
+        #[sql_name = "type"]
+        firmware_type -> Varchar,
     }
 }
 
@@ -156,10 +172,6 @@ table! {
         distributor_url -> Nullable<Varchar>,
         maintainer -> Nullable<Varchar>,
         maintainer_url -> Nullable<Varchar>,
-        dependencies -> Nullable<Varchar>,
-        conf_dependencies -> Nullable<Varchar>,
-        conflicts -> Nullable<Varchar>,
-        conf_conflicts -> Nullable<Varchar>,
         install_wizard -> Nullable<Bool>,
         upgrade_wizard -> Nullable<Bool>,
         startable -> Nullable<Bool>,
@@ -175,11 +187,11 @@ table! {
     }
 }
 
-joinable!(build -> firmware (firmware_id));
 joinable!(build -> version (version_id));
 joinable!(build -> user (publisher_user_id));
 joinable!(build_architecture -> architecture (architecture_id));
 joinable!(build_architecture -> build (build_id));
+joinable!(buildmanifest -> build (build_id));
 joinable!(description -> language (language_id));
 joinable!(description -> version (version_id));
 joinable!(displayname -> language (language_id));
@@ -201,6 +213,7 @@ allow_tables_to_appear_in_same_query!(
     architecture,
     build,
     build_architecture,
+    buildmanifest,
     description,
     displayname,
     download,

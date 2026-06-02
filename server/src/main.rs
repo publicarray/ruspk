@@ -1,5 +1,6 @@
 #[macro_use]
 extern crate log;
+use actix_web::http::KeepAlive;
 use actix_web::web::Data;
 use anyhow::Context;
 use env_logger::Env;
@@ -92,7 +93,7 @@ type DbConn = diesel::r2d2::PooledConnection<diesel::r2d2::ConnectionManager<Con
 
 lazy_static! {
     #[derive(Copy, Clone, Debug)]
-    pub static ref URL: String = std::env::var("URL").unwrap_or_else(|_| "https://packages.synocommunity.com".to_string());
+    pub static ref URL: String = std::env::var("URL").unwrap_or_else(|_| "https://packages.synocommunity.com".to_string()).trim_end_matches('/').to_string();
 
     #[derive(Copy, Clone, Debug)]
     pub static ref CACHE_TTL: String = std::env::var("CACHE_TTL").unwrap_or_else(|_| "600".to_string());
@@ -227,11 +228,12 @@ async fn main() -> std::io::Result<()> {
             //.service(web::resource("/hello/{name}").route(web::get().to(routes::index)))
             .service(web::resource("/nas").route(web::get().to(routes::syno)))
             .service(web::resource("/nas").route(web::post().to(routes::syno)))
+            .service(web::resource("/nas/download/{architecture_id}/{firmware_build}/{build_id}").route(web::get().to(routes::download)))
             //.service(web::resource("/package").route(web::get().to(routes::list_packages)))
             //.service(web::resource("/package/{id}").route(web::get().to(routes::get_package_version)))
             .service(auth::login)
             .service(auth::new_reset)
-            // .service(auth::reset)
+            //.service(auth::reset)
             // home /packages
             .service(package::get_all)
             // home /package detail view
@@ -282,9 +284,9 @@ async fn main() -> std::io::Result<()> {
 
     if let Some(tls_config) = tls_config {
         info!("TLS=Enabled");
-        server.bind_rustls(&bind, tls_config)?.run().await
+        server.bind_rustls(&bind, tls_config)?.keep_alive(KeepAlive::Os).run().await
     } else {
-        server.bind(&bind)?.run().await
+        server.bind(&bind)?.keep_alive(KeepAlive::Os).run().await
     }
 }
 

@@ -13,19 +13,19 @@ use diesel::QueryDsl;
 
 #[derive(Serialize, Deserialize, Queryable, Associations, Identifiable, Debug, Clone)]
 #[diesel(belongs_to(DbVersion, foreign_key = version_id))]
-#[diesel(belongs_to(DbFirmware, foreign_key = firmware_id))]
 #[diesel(table_name = build)]
 pub struct DbBuild {
     pub id: DbId,
     pub version_id: DbId,
-    pub firmware_id: DbId,
     pub publisher_user_id: Option<DbId>,
     pub checksum: Option<String>,
     pub extract_size: Option<i32>,
-    pub path: String,
-    pub md5: Option<String>, // should be removed
+    pub path: Option<String>,
+    pub md5: Option<String>,
     pub insert_date: NaiveDateTime,
-    pub active: Option<bool>,
+    pub active: bool,
+    pub firmware_min_id: DbId,
+    pub firmware_max_id: Option<DbId>,
 }
 
 #[derive(Serialize, Deserialize, Identifiable, Queryable, Debug, Clone)]
@@ -37,9 +37,9 @@ pub struct BuildTmp {
     pub revision: Dbu32,
     pub firmware_version: String,
     pub firmware_build: i32,
-    pub publisher: String,
+    pub publisher: Option<String>,
     pub insert_date: NaiveDateTime,
-    pub active: Option<bool>,
+    pub active: bool,
 }
 
 #[derive(Serialize, Deserialize, Identifiable, Queryable, Debug, Clone)]
@@ -51,9 +51,9 @@ pub struct Build {
     pub revision: Dbu32,
     pub architectures: Vec<String>,
     pub firmware: String,
-    pub publisher: String,
+    pub publisher: Option<String>,
     pub insert_date: NaiveDateTime,
-    pub active: Option<bool>,
+    pub active: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -204,10 +204,6 @@ impl DbBuild {
                         version::distributor_url.eq(&info.distributor_url),
                         version::maintainer.eq(&info.maintainer),
                         version::maintainer_url.eq(&info.maintainer_url),
-                        version::dependencies.eq(&info.install_dep_packages),
-                        version::conf_dependencies.eq(&info.install_conflict_packages),
-                        // version::conflicts.eq(&conflicts),
-                        // version::conf_conflicts.eq(&conf_conflicts),
                         version::install_wizard.eq(&install_wizard),
                         // version::uninstall_wizard.eq(&uninstall_wizard),
                         version::upgrade_wizard.eq(&upgrade_wizard),
@@ -252,7 +248,7 @@ impl DbBuild {
 
             let new_build = (
                 build::version_id.eq(version_id),
-                build::firmware_id.eq(firmware_id),
+                build::firmware_min_id.eq(firmware_id),
                 build::publisher_user_id.eq(publisher_user_id),
                 build::checksum.eq(info.checksum),
                 build::extract_size.eq(extractsize),
@@ -321,8 +317,8 @@ impl DbBuild {
             .limit(limit)
             .offset(offset)
             .inner_join(version::table.inner_join(package::table))
-            .inner_join(firmware::table)
-            .inner_join(user::table)
+            .inner_join(firmware::table.on(firmware::id.eq(build::firmware_min_id)))
+            .left_join(user::table)
             .select((
                 build::id,
                 package::name,
@@ -330,11 +326,12 @@ impl DbBuild {
                 version::ver,
                 firmware::version,
                 firmware::build,
-                user::username,
+                user::username.nullable(),
                 build::insert_date,
                 build::active,
             ))
             .load::<BuildTmp>(conn)?;
+
 
         let builds_architectures = BuildArchitecture::belonging_to(&builds_tmp)
             .inner_join(architecture::table)

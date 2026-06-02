@@ -205,12 +205,28 @@ impl User {
             .map(char::from)
             .collect();
         debug!("Password Reset Token: {:?}", token);
+        // todo: save token to db
         let message = format!("Password Reset URL: https://127.0.0.1:8080/reset?t={}", token);
 
         utils::send_email(message, "Synocommunity: Password Reset", &user.email);
 
         Err(diesel::result::Error::NotFound.into())
     }
+    
+    // pub fn reset_password_from_token(conn: &mut Connection, password: &str, token: &str) {
+    //     user::table
+    //             .filter(user::token.eq(token).and(user::active.eq(true)))
+    //             .select((
+    //                 user::id,
+    //                 user::username,
+    //                 user::password,
+    //                 user::email,
+    //                 user::active,
+    //                 user::api_key,
+    //                 user::confirmed_at,
+    //             ))
+    //             .first::<UserWithKey>(conn)?;
+    // }
 
     pub fn reset(
         conn: &mut Connection,

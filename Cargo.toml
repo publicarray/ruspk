@@ -9,3 +9,8 @@ members = [
 # lto = true
 panic = "abort"
 # strip = true
+debug = 1
+
+[profile.profiling]
+inherits = "release"
+debug = true

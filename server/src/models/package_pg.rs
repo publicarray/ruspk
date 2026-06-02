@@ -4,11 +4,11 @@ use crate::{models::DbArchitecture, utils};
 use crate::{models::DbLanguage, DbId};
 use anyhow::{Context, Result};
 use chrono::NaiveDateTime;
-use diesel::dsl::{self, max};
+use diesel::dsl::{self};
 use diesel::prelude::*;
 use diesel::query_builder::SqlQuery;
 use diesel::sql_query;
-use diesel::sql_types::{BigInt, Bool, Integer, Nullable, Text};
+use diesel::sql_types::{BigInt, Bool, Integer, Nullable, Text, BigInt as DslBigInt};
 
 #[derive(Serialize, Deserialize, Queryable, Identifiable, Debug, Clone)]
 #[diesel(table_name = package)]
@@ -57,7 +57,7 @@ impl DbPackage {
         for id in package_ids {
             let tmp_latest_revision = version::table
                 .filter(version::package_id.eq(id))
-                .select(max(version::ver))
+                .select(diesel::dsl::max(version::ver))
                 .load::<Option<i32>>(conn)?;
 
             // there should only be one result
@@ -190,8 +190,8 @@ impl DbPackage {
                 package.id AS package_id,
                 version.id AS version_id,
                 (CASE WHEN version.report_url <> '' THEN true ELSE false END) AS beta,
-                version.conflicts AS conflictpkgs,
-                version.dependencies AS deppkgs,
+                bm.conflicts AS conflictpkgs,
+                bm.dependencies AS deppkgs,
                 version.changelog,
                 description.description AS "desc",
                 version.distributor,
@@ -207,51 +207,47 @@ impl DbPackage {
                 version.upstream_version,
                 version.version AS revision,
                 build.md5,
-                build.extract_size AS size
+                build.extract_size AS size,
+                COALESCE(dl.download_count, 0) AS download_count,
+                COALESCE(dl.recent_download_count, 0) AS recent_download_count
 
-                FROM
-                (
-                    (
-                    package
+                FROM package
+                LEFT JOIN (
+                    SELECT v2.package_id,
+                           COUNT(*) AS download_count,
+                           COUNT(*) FILTER (WHERE d.date >= NOW() - INTERVAL '30 days') AS recent_download_count
+                    FROM download d
+                    JOIN build b2 ON b2.id = d.build_id
+                    JOIN version v2 ON v2.id = b2.version_id
+                    GROUP BY v2.package_id
+                ) dl ON dl.package_id = package.id
+                INNER JOIN (
+                    version
+                    LEFT OUTER JOIN description ON description.version_id = version.id
+                    AND description.language_id = CASE WHEN EXISTS (
+                        SELECT 1 FROM description WHERE description.language_id = $1
+                    ) THEN $1 ELSE 1 END
+                    LEFT OUTER JOIN displayname ON displayname.version_id = version.id
+                    AND displayname.language_id = CASE WHEN EXISTS (
+                        SELECT 1 FROM displayname WHERE displayname.language_id = $1
+                    ) THEN $1 ELSE 1 END
                     INNER JOIN (
-                        (
-                        (
-                            version
-                            LEFT OUTER JOIN description ON description.version_id = version.id
-                            AND description.language_id = CASE WHEN EXISTS (
-                            -- language_id 1=english
-                            SELECT 1
-                            FROM description
-                            WHERE description.language_id = $1
-                            ) THEN $1 ELSE 1 END
-                        )
-                        LEFT OUTER JOIN displayname ON displayname.version_id = version.id
-                        AND displayname.language_id = CASE WHEN EXISTS (
-                            SELECT  1
-                            FROM displayname
-                            WHERE displayname.language_id = $1
-                        ) THEN $1 ELSE 1 END
-                        )
-                        INNER JOIN (
                         SELECT MAX(version.version) AS version, package_id
                         FROM version
                         GROUP BY version.package_id
-                        ) ver ON version.package_id = ver.package_id
-                        AND version.version = ver.version
-                    ) ON version.package_id = package.id
-                    )
-                    INNER JOIN (
-                    (
-                        build
-                        INNER JOIN firmware ON firmware.id = build.firmware_id
-                    )
-                    INNER JOIN build_architecture ON build_architecture.build_id = build.id
-                    -- architecture_id 1=noarch
-                    AND build_architecture.architecture_id IN(1, $2)
-                    ) ON build.version_id = version.id
-                )
+                    ) ver ON version.package_id = ver.package_id AND version.version = ver.version
+                ) ON version.package_id = package.id
+                INNER JOIN build ON build.version_id = version.id
+                INNER JOIN firmware ON firmware.id = build.firmware_min_id
+                INNER JOIN build_architecture ON build_architecture.build_id = build.id
+                    AND build_architecture.architecture_id IN (1, $2)
+                LEFT JOIN buildmanifest bm ON bm.build_id = build.id
                 WHERE build.active = true
                 AND firmware.build <= $3
+                AND (build.firmware_max_id IS NULL OR EXISTS (
+                    SELECT 1 FROM firmware fmax
+                    WHERE fmax.id = build.firmware_max_id AND fmax.build >= $3
+                ))
                 AND ($4 OR (version.report_url = '' OR version.report_url IS NULL))
             "#,
         );
@@ -300,7 +296,8 @@ pub struct DBQueryResultPackage {
     pub distributor_url: Option<String>,
     #[diesel(sql_type = Nullable<Text>)]
     pub dname: Option<String>,
-    // download_count: i32,
+    #[diesel(sql_type = DslBigInt)]
+    pub download_count: i64,
     #[diesel(sql_type = Nullable<Text>)]
     pub link: Option<String>,
     #[diesel(sql_type = Nullable<Text>)]
@@ -315,7 +312,8 @@ pub struct DBQueryResultPackage {
     pub qstart: Option<bool>,
     #[diesel(sql_type = Nullable<Bool>)]
     pub qupgrade: Option<bool>,
-    // recent_download_count: i32,
+    #[diesel(sql_type = DslBigInt)]
+    pub recent_download_count: i64,
     #[diesel(sql_type = Text)]
     pub upstream_version: String,
     #[diesel(sql_type = Integer)]

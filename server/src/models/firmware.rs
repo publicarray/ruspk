@@ -7,6 +7,7 @@ pub struct DbFirmware {
     pub id: DbId,
     pub version: String,
     pub build: i32,
+    pub firmware_type: String,
 }
 
 impl DbFirmware {
@@ -34,5 +35,16 @@ impl DbFirmware {
     pub fn delete(conn: &mut Connection, id: DbId) -> QueryResult<usize> {
         let result = diesel::delete(firmware::table.filter(firmware::id.eq(id))).execute(conn)?;
         Ok(result)
+    }
+
+    /// Returns the major DSM version (e.g. 6, 7) for the closest firmware <= build.
+    pub fn major_from_build(conn: &mut Connection, build: i32) -> Option<i8> {
+        let fw = firmware::table
+            .filter(firmware::build.le(build))
+            .order(firmware::build.desc())
+            .first::<DbFirmware>(conn)
+            .ok()?;
+        let major = fw.version.split('.').next()?.parse::<i8>().ok()?;
+        Some(major)
     }
 }

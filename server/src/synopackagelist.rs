@@ -49,6 +49,7 @@ pub struct Package {
     pub version: String,
     pub md5: Option<String>,
     pub size: Option<i32>,
+    pub startable: Option<String>,
 }
 
 impl Package {
@@ -96,6 +97,7 @@ impl Package {
             version,
             md5,
             size,
+            startable: None,
         }
     }
 }
@@ -126,6 +128,7 @@ impl Default for Package {
             version: String::new(),
             md5: None,
             size: None,
+            startable: None,
         }
     }
 }
@@ -141,10 +144,13 @@ pub fn get_packages_for_device_lang(
     micro: Db8,
     minor: Db8,
 ) -> Result<SynoResponse> {
+    // DSM 7+ (build >= 40000) never serves beta packages
     let mut beta = false;
-    if let Some(package_update_channel) = package_update_channel {
-        if package_update_channel == "beta" {
-            beta = true;
+    if build < 40000 {
+        if let Some(package_update_channel) = package_update_channel {
+            if package_update_channel == "beta" {
+                beta = true;
+            }
         }
     }
 
@@ -198,6 +204,12 @@ pub fn get_packages_for_device_lang(
             package.md5.clone(),
             package.size,
         );
+        #[cfg(feature = "postgres")]
+        {
+            p.download_count = package.download_count as usize;
+            p.recent_download_count = package.recent_download_count as usize;
+        }
+        p.startable = package.qstart.map(|s| if s { "yes".to_string() } else { "no".to_string() });
         p.thumbnail = DbIcon::paths(DbIcon::from_version(package.version_id, conn));
         p.thumbnail_retina = retina_icons;
         p.snapshot = DbScreenshot::from_package(package.package_id, conn)

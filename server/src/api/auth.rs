@@ -104,6 +104,29 @@ pub async fn new_reset(info: web::Json<NewResetRequest>, data: web::Data<AppData
     Ok(HttpResponse::Ok().json(""))
 }
 
+// #[post("/reset")]
+// pub async fn reset(info: web::Json<ResetRequest>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+//     let reset_info = info.into_inner();
+//     debug!("{:?}", reset_info);
+//     if (&reset_info.password != &reset_info.password_confirmation) {
+//         Ok(HttpResponse::NotFound().json("Passwords don't Match"));
+//     }
+//     let mut conn = data.pool.get().expect("couldn't get db connection from pool");
+//     let (_user, _roles) = web::block(move || User::reset_password_from_token(&mut conn, &reset_info.token, &reset_info.password))
+//         .await
+//         .map_err(|e| {
+//             debug!("{}", e);
+//             error::ErrorInternalServerError(e)
+//         })?
+//         .map_err(|e| {
+//             debug!("{}", e);
+//             error::ErrorInternalServerError(e)
+//         })?;
+
+//     // Return token for work with example handlers
+//     Ok(HttpResponse::Ok().json(""))
+// }
+
 #[get("/profile")]
 pub async fn profile(data: web::Data<AppData>, credentials: BearerAuth) -> Result<HttpResponse, Error> {
     let claims = claims::decode_jwt(credentials.token())?;

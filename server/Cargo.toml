@@ -39,10 +39,10 @@ diesel = { version = "2.0", features = ["chrono", "r2d2"] }
 r2d2 = "0.8"
 # diesel_migrations = "1.4.0"
 # Bundled SQLites
-libsqlite3-sys = { version = "0.25", features = ["bundled"], optional = true }
+libsqlite3-sys = { version = "0.26.0", features = ["bundled"], optional = true }
 
 # OpenPHP - rpgp check signatures
-sequoia-openpgp = "*"
+sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-rust", "compression", "allow-experimental-crypto", "allow-variable-time-crypto"] }
 # pgp = "0.7"
 md5 = "0.7"
 async-tar = "0.4"
@@ -89,7 +89,7 @@ serde = {version = "1.0", features = ["derive"] }
 serde_derive = "1"
 serde_with = "3.0.0"
 serde_qs = "0.12.0"
-toml = "0.7.6"
+toml = "0.8.0"
 
 # percent encode / url encoding
 percent-encoding = "2"
