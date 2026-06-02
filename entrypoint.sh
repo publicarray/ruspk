@@ -6,4 +6,4 @@ gpg --export --output pgpkey.pem ruspk@synocommunity.com
 mkdir packages
 #diesel migration --migration-dir migrations/postgres/ run
 
-exec /usr/local/cargo/bin/ruspk
+exec /usr/local/bin/ruspk

@@ -10,7 +10,7 @@ services:
       POSTGRES_PASSWORD: ruspk
       POSTGRES_DB: ruspk
     volumes:
-      - db-data:/var/lib/postgresql/data
+      - ./db-data:/var/lib/postgresql/data
     logging:
       driver: "json-file"
       options:
@@ -29,6 +29,21 @@ services:
       PORT: 8080
     ports:
       - 8080:8080
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "200k"
+        max-file: "10"
+
+  spkrepo:
+    image: ghcr.io/synocommunity/spkrepo:latest
+    container_name: ruspk_spkrepo
+    depends_on:
+      - db
+    environment:
+      SPKREPO_SQLALCHEMY_DATABASE_URI: postgresql://ruspk:ruspk@ruspk_db/ruspk
+    ports:
+      - 5001:8000
     logging:
       driver: "json-file"
       options:
