@@ -11,7 +11,7 @@ table! {
         version_id -> Int4,
         publisher_user_id -> Nullable<Int4>,
         checksum -> Nullable<Varchar>,
-        extract_size -> Nullable<Int4>,
+        size -> Nullable<Int4>,
         path -> Nullable<Varchar>,
         md5 -> Nullable<Varchar>,
         insert_date -> Timestamp,

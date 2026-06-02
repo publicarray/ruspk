@@ -207,7 +207,7 @@ impl DbPackage {
                 version.upstream_version,
                 version.version AS revision,
                 build.md5,
-                build.extract_size AS size,
+                build.size,
                 COALESCE(dl.download_count, 0) AS download_count,
                 COALESCE(dl.recent_download_count, 0) AS recent_download_count
 

@@ -1,5 +1,4 @@
 use crate::models::DbArchitecture;
-use crate::models::DbFirmware;
 use crate::models::DbVersion;
 use crate::schema::*;
 use crate::Connection;
@@ -19,7 +18,7 @@ pub struct DbBuild {
     pub version_id: DbId,
     pub publisher_user_id: Option<DbId>,
     pub checksum: Option<String>,
-    pub extract_size: Option<i32>,
+    pub size: Option<i32>,
     pub path: Option<String>,
     pub md5: Option<String>,
     pub insert_date: NaiveDateTime,
@@ -251,7 +250,7 @@ impl DbBuild {
                 build::firmware_min_id.eq(firmware_id),
                 build::publisher_user_id.eq(publisher_user_id),
                 build::checksum.eq(info.checksum),
-                build::extract_size.eq(extractsize),
+                build::size.eq(extractsize),
                 build::path.eq(&path),
                 // build::md5.eq(md5),
                 build::insert_date.eq(dsl::now),

@@ -114,7 +114,6 @@ use lettre::message::header::ContentType;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 use crate::SMTP_SERVER;
-use crate::SMTP_PORT;
 use crate::SMTP_USERNAME;
 use crate::SMTP_PASSWORD;
 use crate::SMTP_FROM;

@@ -11,10 +11,13 @@ export const fetchJsonWithAuth = (url) => {
 }
 
 // Endpoint
-export const API = "https://syno-api.seby.io:8443"
+// export const API = "https://syno-api.seby.io:8443"
+export const API = "http://127.0.0.1:8080"
 export const API_VER = "api"
-export const CDN = "https://packages.synocommunity.com"
-export const IMAGE_CDN = "https://packages.synocommunity.com"
+export const CDN = "https://syno-r2.seby.au"
+// export const CDN = "https://packages.synocommunity.com"
+export const IMAGE_CDN = "https://syno-r2.seby.au"
+// export const IMAGE_CDN = "https://packages.synocommunity.com"
 
 // table formats
 export function formatBoolean(data) {
