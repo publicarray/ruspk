@@ -1,0 +1,12 @@
+DROP INDEX IF EXISTS idx_build_version_active;
+DROP INDEX IF EXISTS ix_build_firmware_max_id;
+DROP INDEX IF EXISTS ix_build_firmware_min_id;
+DROP INDEX IF EXISTS ix_build_publisher_user_id;
+DROP INDEX IF EXISTS ix_build_architecture_architecture_id;
+DROP INDEX IF EXISTS ix_build_architecture_build_id;
+DROP INDEX IF EXISTS ix_download_architecture_id;
+DROP INDEX IF EXISTS ix_download_date;
+DROP INDEX IF EXISTS ix_package_author_user_id;
+DROP INDEX IF EXISTS ix_screenshot_package_id;
+DROP INDEX IF EXISTS ix_version_service_dependency_service_id;
+DROP INDEX IF EXISTS ix_version_service_dependency_version_id;

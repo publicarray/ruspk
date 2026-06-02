@@ -30,18 +30,19 @@ pub struct Package {
     pub desc: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub snapshot: Vec<String>,
-    pub distributor: String,
-    pub distributor_url: String,
+    pub distributor: Option<String>,
+    pub distributor_url: Option<String>,
     pub dname: Option<String>,
     pub download_count: usize,
     pub link: String,
-    pub maintainer: String,
-    pub maintainer_url: String,
+    pub maintainer: Option<String>,
+    pub maintainer_url: Option<String>,
     pub package: String,
     pub qinst: bool,
     pub qstart: bool,
     pub qupgrade: bool,
     pub recent_download_count: usize,
+    pub report_url: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub thumbnail: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -59,12 +60,12 @@ impl Package {
         conflictpkgs: Option<String>,
         deppkgs: Option<String>,
         desc: Option<String>,
-        distributor: String,
-        distributor_url: String,
+        distributor: Option<String>,
+        distributor_url: Option<String>,
         dname: Option<String>,
         link: String,
-        maintainer: String,
-        maintainer_url: String,
+        maintainer: Option<String>,
+        maintainer_url: Option<String>,
         package: String,
         qinst: bool,
         qstart: bool,
@@ -92,6 +93,7 @@ impl Package {
             qstart,
             qupgrade,
             recent_download_count: 0,
+            report_url: None,
             thumbnail: Vec::new(),
             thumbnail_retina: Vec::new(),
             version,
@@ -111,18 +113,19 @@ impl Default for Package {
             deppkgs: None,
             desc: None,
             snapshot: Vec::new(),
-            distributor: "Syno Community".to_string(),
-            distributor_url: "https://synocommunity.com/".to_string(),
+            distributor: None,
+            distributor_url: None,
             dname: None,
             download_count: 0,
             link: String::new(),
-            maintainer: "Syno Community".to_string(),
-            maintainer_url: "https://synocommunity.com/".to_string(),
+            maintainer: None,
+            maintainer_url: None,
             package: String::new(),
             qinst: false,
             qstart: false,
             qupgrade: true,
             recent_download_count: 0,
+            report_url: None,
             thumbnail: Vec::new(),
             thumbnail_retina: Vec::new(),
             version: String::new(),
@@ -158,8 +161,11 @@ pub fn get_packages_for_device_lang(
         packages: Vec::new(),
         ..Default::default()
     };
+    // DSM 5/6 only (5004 ≤ build < 40000); DSM 7+ dropped keyrings
     if let Some(keyring) = keyring {
-        sr.set_key(keyring);
+        if build >= 5004 && build < 40000 {
+            sr.set_key(keyring);
+        }
     }
 
     let packages = DbPackage::get_packages(lang, arch, build, beta, major, micro, minor, conn)?;
@@ -190,12 +196,12 @@ pub fn get_packages_for_device_lang(
             package.conflictpkgs.clone(),
             package.deppkgs.clone(),
             package.desc.clone(),
-            package.distributor.clone().unwrap_or_default(),
-            package.distributor_url.clone().unwrap_or_default(),
+            package.distributor.clone().filter(|s| !s.is_empty()),
+            package.distributor_url.clone().filter(|s| !s.is_empty()),
             package.dname.clone(),
             format!("{}/{}", *URL, package_link_urlencoded),
-            package.maintainer.clone().unwrap_or_default(),
-            package.maintainer_url.clone().unwrap_or_default(),
+            package.maintainer.clone().filter(|s| !s.is_empty()),
+            package.maintainer_url.clone().filter(|s| !s.is_empty()),
             package.package.clone(),
             package.qinst.unwrap_or(false),
             package.qstart.unwrap_or(false),
@@ -209,7 +215,8 @@ pub fn get_packages_for_device_lang(
             p.download_count = package.download_count as usize;
             p.recent_download_count = package.recent_download_count as usize;
         }
-        p.startable = package.qstart.map(|s| if s { "yes".to_string() } else { "no".to_string() });
+        p.startable = package.startable_raw.map(|s| if s { "yes".to_string() } else { "no".to_string() });
+        p.report_url = package.report_url.clone();
         p.thumbnail = DbIcon::paths(DbIcon::from_version(package.version_id, conn));
         p.thumbnail_retina = retina_icons;
         p.snapshot = DbScreenshot::from_package(package.package_id, conn)

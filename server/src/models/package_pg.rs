@@ -175,7 +175,7 @@ impl DbPackage {
         arch: &str,
         build: i64,
         beta: bool,
-        _major: i8,
+        major: i8,
         _micro: i8,
         _minor: i8,
         conn: &mut Connection,
@@ -201,9 +201,11 @@ impl DbPackage {
                 version.maintainer,
                 version.maintainer_url,
                 package.name AS package,
-                version.install_wizard AS qinst,
-                version.startable AS qstart,
-                version.upgrade_wizard AS qupgrade,
+                (NOT version.install_wizard) AS qinst,
+                (NOT version.install_wizard AND (version.startable IS DISTINCT FROM FALSE)) AS qstart,
+                (NOT version.upgrade_wizard) AS qupgrade,
+                version.startable AS startable_raw,
+                version.report_url,
                 version.upstream_version,
                 version.version AS revision,
                 build.md5,
@@ -215,7 +217,7 @@ impl DbPackage {
                 LEFT JOIN (
                     SELECT v2.package_id,
                            COUNT(*) AS download_count,
-                           COUNT(*) FILTER (WHERE d.date >= NOW() - INTERVAL '30 days') AS recent_download_count
+                           COUNT(*) FILTER (WHERE d.date >= NOW() - INTERVAL '90 days') AS recent_download_count
                     FROM download d
                     JOIN build b2 ON b2.id = d.build_id
                     JOIN version v2 ON v2.id = b2.version_id
@@ -249,9 +251,17 @@ impl DbPackage {
                     WHERE fmax.id = build.firmware_max_id AND fmax.build >= $3
                 ))
                 AND ($4 OR (version.report_url = '' OR version.report_url IS NULL))
+                AND (
+                    firmware.version LIKE (CAST($5 AS TEXT) || '.%')
+                    OR (
+                        build_architecture.architecture_id = (SELECT id FROM architecture WHERE code = 'noarch')
+                        AND $5 < 6
+                        AND firmware.version LIKE '3.%'
+                    )
+                )
             "#,
         );
-        let packages = bind_and_load(conn, query, language_id, architecture_id, build, beta)?;
+        let packages = bind_and_load(conn, query, language_id, architecture_id, build, beta, major)?;
         Ok(packages)
     }
 }
@@ -263,12 +273,14 @@ pub fn bind_and_load(
     architecture_id: i32,
     build: i64,
     beta: bool,
+    major: i8,
 ) -> Result<Vec<DBQueryResultPackage>> {
     let result = query
         .bind::<Integer, _>(language_id)
         .bind::<Integer, _>(architecture_id)
         .bind::<BigInt, _>(build)
         .bind::<Bool, _>(beta)
+        .bind::<Integer, _>(major as i32)
         .load::<DBQueryResultPackage>(conn)
         .context("Error loading packages from DB")?;
     Ok(result)
@@ -312,6 +324,10 @@ pub struct DBQueryResultPackage {
     pub qstart: Option<bool>,
     #[diesel(sql_type = Nullable<Bool>)]
     pub qupgrade: Option<bool>,
+    #[diesel(sql_type = Nullable<Bool>)]
+    pub startable_raw: Option<bool>,
+    #[diesel(sql_type = Nullable<Text>)]
+    pub report_url: Option<String>,
     #[diesel(sql_type = DslBigInt)]
     pub recent_download_count: i64,
     #[diesel(sql_type = Text)]
