@@ -32,6 +32,13 @@ pub async fn get_all(req: HttpRequest, data: web::Data<AppData>) -> Result<HttpR
 #[post("/architecture")]
 #[has_any_role("ADMIN", "PACKAGE_ADMIN")]
 pub async fn post(architecture: web::Json<NewArchitecture>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    // the code becomes part of file names
+    let valid = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if !(1..=20).contains(&architecture.code.len()) || !architecture.code.chars().all(valid) {
+        return Err(error::ErrorUnprocessableEntity(
+            "The code needs 1 to 20 letters, digits, dashes or underscores.",
+        ));
+    }
     let mut conn = data.pool.get().expect("couldn't get db connection from pool");
     let response = web::block(move || DbArchitecture::create(&mut conn, architecture.code.clone()))
         .await

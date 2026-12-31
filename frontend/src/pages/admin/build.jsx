@@ -4,24 +4,38 @@ import { del, put } from "../../api";
 import BuildActions from "../../components/build-actions";
 import DataTable, { useList } from "../../components/data-table";
 import DeleteBtn from "../../components/delete-btn";
-import { formatBoolean, formatDate } from "../../format";
+import { DetailsLink } from "../../components/details";
+import Filters, { YES_NO } from "../../components/filters";
+import { formatBoolean, formatDay, formatSize, storageName, versionName } from "../../format";
 
 export default function BuildPage() {
-    const list = useList("build");
+    const list = useList("admin/build", "-insert_date");
     const [selected, setSelected] = useState(new Set());
 
     const columns = [
-        { header: "Id", cell: (row) => row.id },
-        { header: "Package", cell: (row) => row.package },
-        { header: "Upstream Version", cell: (row) => row.upstream_version },
-        { header: "Revision", cell: (row) => row.revision },
-        { header: "Architectures", cell: (row) => row.architectures.join(", ") },
-        { header: "Firmware", cell: (row) => row.firmware },
-        { header: "Publisher", cell: (row) => row.publisher },
-        { header: "Insert Date", cell: (row) => formatDate(row.insert_date) },
-        { header: "Signed", cell: (row) => formatBoolean(row.signed) },
+        {
+            header: "Package",
+            sort: "package",
+            cell: (row) => <DetailsLink to={list.link(`/admin/build/${row.id}`)}>{row.package}</DetailsLink>,
+        },
+        { header: "Version", sort: "revision", cell: versionName },
+        {
+            header: "Architectures",
+            cell: (row) => (
+                <span className="line-clamp-2" title={row.architectures.join(", ")}>
+                    {row.architectures.join(", ")}
+                </span>
+            ),
+        },
+        { header: "Firmware", sort: "firmware", cell: (row) => row.firmware },
+        { header: "Publisher", sort: "publisher", cell: (row) => row.publisher },
+        { header: "Size", nowrap: true, sort: "size", cell: (row) => formatSize(row.size) },
+        { header: "Storage", nowrap: true, sort: "storage", cell: (row) => storageName(row.storage) },
+        { header: "Signed", sort: "signed", cell: (row) => formatBoolean(row.signed) },
+        { header: "Added", nowrap: true, sort: "insert_date", cell: (row) => formatDay(row.insert_date) },
         {
             header: "Active",
+            sort: "active",
             cell: (row) => (
                 <Switch
                     checked={row.active}
@@ -47,6 +61,18 @@ export default function BuildPage() {
     return (
         <>
             <h1 className="text-2xl my-4">Build</h1>
+            <Filters
+                list={list}
+                filters={[
+                    { name: "q", label: "Package" },
+                    { name: "version", label: "Version" },
+                    { name: "arch", label: "Architecture" },
+                    { name: "firmware", label: "Firmware from" },
+                    { name: "publisher", label: "Publisher" },
+                    { name: "storage", label: "Storage", options: { local: "local", remote: "object storage" } },
+                    { name: "active", label: "Active", options: YES_NO },
+                ]}
+            />
             <BuildActions kind="ids" selected={selected} onDone={list.refresh} />
             <DataTable list={list} columns={columns} selected={selected} onSelect={setSelected} />
         </>

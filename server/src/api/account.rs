@@ -61,7 +61,7 @@ fn require_mail() -> Result<(), Error> {
     Err(ErrorServiceUnavailable("This server cannot send e-mail"))
 }
 
-fn check_password(password: &str) -> Result<(), Error> {
+pub fn check_password(password: &str) -> Result<(), Error> {
     match password.chars().count() {
         n if n < MIN_PASSWORD => Err(ErrorUnprocessableEntity(format!(
             "The password needs at least {MIN_PASSWORD} characters."
@@ -69,6 +69,23 @@ fn check_password(password: &str) -> Result<(), Error> {
         n if n > MAX_PASSWORD => Err(ErrorUnprocessableEntity("The password is too long.")),
         _ => Ok(()),
     }
+}
+
+pub fn check_username(username: &str) -> Result<(), Error> {
+    let length = username.chars().count();
+    if !(MIN_USERNAME..=MAX_USERNAME).contains(&length) || username.chars().any(char::is_control) {
+        return Err(ErrorUnprocessableEntity(format!(
+            "The username needs {MIN_USERNAME} to {MAX_USERNAME} characters."
+        )));
+    }
+    Ok(())
+}
+
+pub fn check_email(email: &str) -> Result<(), Error> {
+    if email.len() > MAX_EMAIL || email.parse::<lettre::Address>().is_err() {
+        return Err(ErrorUnprocessableEntity("This is not a valid e-mail address."));
+    }
+    Ok(())
 }
 
 fn send_confirmation(account: &Account) -> Result<(), Error> {
@@ -249,15 +266,8 @@ pub async fn register(
         warn!("Registration by a bot from {}", ratelimit::client(&req));
         return Err(ErrorUnprocessableEntity("Please leave the website empty."));
     }
-    let length = username.chars().count();
-    if !(MIN_USERNAME..=MAX_USERNAME).contains(&length) || username.chars().any(char::is_control) {
-        return Err(ErrorUnprocessableEntity(format!(
-            "The username needs {MIN_USERNAME} to {MAX_USERNAME} characters."
-        )));
-    }
-    if email.len() > MAX_EMAIL || email.parse::<lettre::Address>().is_err() {
-        return Err(ErrorUnprocessableEntity("This is not a valid e-mail address."));
-    }
+    check_username(&username)?;
+    check_email(&email)?;
     check_password(&info.password)?;
     if !verify_turnstile(&info.turnstile, &req).await {
         return Err(ErrorUnprocessableEntity("Bot verification failed. Please try again."));

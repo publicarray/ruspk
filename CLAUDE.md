@@ -33,6 +33,9 @@ cargo test
 # Create or upgrade the database
 cargo run -- migrate
 
+# Create the first administrator (asks for what is missing)
+cargo run -- create-admin [-u NAME] [-e ADDRESS] [-p PASSWORD]
+
 # Turn CDN logs into download statistics (from S3, or from a directory)
 cargo run -- ingest-logs [DIRECTORY]
 ```
@@ -82,6 +85,9 @@ server/             # Rust actix-web backend
     spk.rs          # parse, sign and unsign .spk archives
     upload.rs       # POST /api/packages: publish a build with an API key
     builds.rs       # admin actions: activate, sign, object storage, resync, delete
+    admin.rs        # queries of the admin pages: lists, details, dashboard, charts
+    cdn.rs          # purge moved and deleted files from Fastly
+    cli.rs          # `ruspk create-admin` and `create-user`
     ui.rs           # serves the built web UI
     migrate.rs      # `ruspk migrate`: run the embedded migrations
     ingest.rs       # `ruspk ingest-logs`: CDN logs to download statistics
@@ -130,6 +136,8 @@ frontend/           # web UI: public pages and admin
 **Access**: deleting needs `admin`; managing all packages needs `package_admin`; `developer` is limited to packages the user maintains.
 
 **PGP signing**: Optional. If `PGP_KEY_PATH` file exists at startup, server loads the key and includes a `keyrings` field in `/nas` responses so DSM can verify package signatures.
+
+**Admin pages**: `GET /api/admin/{list}` and `/api/admin/{list}/{id}` serve all lists and details from `admin.rs`. Columns to sort by and filters are listed there; never put other text into the SQL. `$1` limits every query to the packages of a maintainer. The UI keeps page, order and filters in the address (`useList`).
 
 **Web UI**: `ui.rs` serves `UI_PATH` (default `frontend/dist`) for everything that is neither a route nor a repository file. `GET /api/package?arch=` and `GET /api/package/{name}` have everything for the package pages. The chosen device is kept in the address and `localStorage` (`arch.js`); `data/syno-models.json` maps models to architectures and is copied from spkrepo. `/` is the UI without query parameters and the package list with them. New top-level pages must be added to `PAGES` in `ui.rs`. The UI uses the API of the same host unless built with `VITE_API_URL`; package files come from `VITE_CDN_URL`. The token is stored in `localStorage` as `jwt`.
 

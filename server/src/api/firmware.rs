@@ -38,6 +38,18 @@ fn dsm() -> String {
 #[post("/firmware")]
 #[has_any_role("ADMIN", "PACKAGE_ADMIN")]
 pub async fn post(post_data: web::Json<CreateFirmware>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    let version = post_data.version.as_bytes();
+    if !matches!(version, [major @ .., b'.', minor] if !major.is_empty() && major.iter().chain([minor]).all(u8::is_ascii_digit))
+        || version.len() > 4
+        || post_data.build < 1
+    {
+        return Err(error::ErrorUnprocessableEntity("The version has to look like 7.2."));
+    }
+    if !(3..=4).contains(&post_data.firmware_type.len())
+        || !post_data.firmware_type.bytes().all(|c| c.is_ascii_lowercase())
+    {
+        return Err(error::ErrorUnprocessableEntity("Unknown type"));
+    }
     let mut conn = data.pool.get().expect("couldn't get db connection from pool");
     let response = web::block(move || {
         DbFirmware::create(

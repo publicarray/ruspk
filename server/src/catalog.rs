@@ -181,8 +181,13 @@ struct Package {
     startable: Option<&'static str>,
 }
 
+/// A path as it is escaped in links
+pub fn file_path(path: &str) -> String {
+    utf8_percent_encode(path, PATH).to_string()
+}
+
 fn file_url(path: &str) -> String {
-    format!("{}/{}", *URL, utf8_percent_encode(path, PATH))
+    format!("{}/{}", *URL, file_path(path))
 }
 
 impl Row {

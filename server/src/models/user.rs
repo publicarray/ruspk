@@ -146,6 +146,31 @@ impl Account {
             .optional()
     }
 
+    /// Create an active, confirmed account with roles.
+    pub fn create(conn: &mut Connection, username: &str, email: &str, hash: &str, roles: &[&str]) -> QueryResult<Self> {
+        conn.transaction(|conn| {
+            let account = diesel::insert_into(user::table)
+                .values((
+                    user::username.eq(username),
+                    user::email.eq(email),
+                    user::password.eq(hash),
+                    user::active.eq(true),
+                    user::confirmed_at.eq(Utc::now().naive_utc()),
+                    user::fs_uniquifier.eq(random_hex::<16>()),
+                ))
+                .returning(Self::as_returning())
+                .get_result(conn)?;
+            for name in roles {
+                // fails if the role is missing
+                let role: DbId = role::table.filter(role::name.eq(name)).select(role::id).first(conn)?;
+                diesel::insert_into(user_role::table)
+                    .values((user_role::user_id.eq(account.id), user_role::role_id.eq(role)))
+                    .execute(conn)?;
+            }
+            Ok(account)
+        })
+    }
+
     /// Set the password and end all sessions. Does nothing and returns `None`
     /// if the password has been changed since `self` was loaded.
     pub fn set_password(&self, conn: &mut Connection, hash: &str) -> QueryResult<Option<Self>> {

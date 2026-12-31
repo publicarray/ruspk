@@ -1,21 +1,39 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import useSWR from "swr";
 import { get } from "../api";
 import Button from "./button";
+import Table from "./table";
 
 const PAGE_SIZE = 15;
 
-/** One page of an admin list. */
-export function useList(resource) {
-    const [page, setPage] = useState(1);
-    const [search, setSearchText] = useState("");
-    const query = new URLSearchParams({ page, size: PAGE_SIZE, ...(search && { q: search }) });
+/**
+ * One page of an admin list. Page, order and filters are kept in the address,
+ * so that they are still there when coming back from an entry.
+ */
+export function useList(resource, defaultSort) {
+    const [params, setParams] = useSearchParams();
+    const page = Math.max(1, Number(params.get("page")) || 1);
+    const query = new URLSearchParams(params);
+    query.set("page", page);
+    query.set("size", PAGE_SIZE);
     const { data, error, isLoading, mutate } = useSWR(`/api/${resource}?${query}`, get, { keepPreviousData: true });
     const [failure, setFailure] = useState("");
 
-    function setSearch(text) {
-        setSearchText(text);
-        setPage(1);
+    /** Set parameters, or remove those without a value, and go to the first page. */
+    function set(values) {
+        setParams(
+            (old) => {
+                const next = new URLSearchParams(old);
+                next.delete("page");
+                for (const [name, value] of Object.entries(values)) {
+                    if (value) next.set(name, value);
+                    else next.delete(name);
+                }
+                return next;
+            },
+            { replace: true },
+        );
     }
 
     /** Run a change, show why it failed if it does, and reload the list. */
@@ -33,79 +51,32 @@ export function useList(resource) {
         error: failure || error?.message,
         isLoading,
         page,
-        setPage,
-        search,
-        setSearch,
+        setPage: (value) => set({ page: value > 1 && value }),
+        sort: params.get("sort") ?? defaultSort,
+        param: (name) => params.get(name) ?? "",
+        set,
+        /** Address of an entry that remembers the list */
+        link: (path) => `${path}${params.size ? `?${params}` : ""}`,
         change,
         refresh: mutate,
     };
 }
 
-/**
- * `columns`: `{ header, cell }`, where `cell` is a function of the row.
- * With `selected` (a set of ids) and `onSelect`, rows get a checkbox.
- */
+/** See `Table` for `columns`, `selected` and `onSelect`. */
 export default function DataTable({ list, columns, selected, onSelect }) {
     const { rows, error, isLoading, page, setPage } = list;
-    const allSelected = rows.length > 0 && rows.every((row) => selected?.has(row.id));
-
-    function select(ids, on) {
-        const next = new Set(selected);
-        ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
-        onSelect(next);
-    }
-
     return (
         <>
             {error && <p className="text-red-500 font-bold mt-4">{error}</p>}
-            <div className="overflow-x-auto bg-white dark:bg-gray-900 shadow-md rounded-sm my-6">
-                <table className="w-full table-auto">
-                    <thead>
-                        <tr className="bg-gray-200 text-black dark:bg-black dark:text-gray-300 uppercase text-sm leading-normal">
-                            {selected && (
-                                <th className="pl-4">
-                                    <input
-                                        type="checkbox"
-                                        aria-label="Select all"
-                                        checked={allSelected}
-                                        onChange={(e) => select(rows.map((row) => row.id), e.target.checked)}
-                                    />
-                                </th>
-                            )}
-                            {columns.map(({ header }) => (
-                                <th className="py-3 px-4 text-left" key={header}>
-                                    {header}
-                                </th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody className="text-gray-700 dark:text-gray-300 text-sm">
-                        {rows.map((row) => (
-                            <tr
-                                className="border-b hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-800"
-                                key={row.id}
-                            >
-                                {selected && (
-                                    <td className="pl-4">
-                                        <input
-                                            type="checkbox"
-                                            aria-label={`Select ${row.id}`}
-                                            checked={selected.has(row.id)}
-                                            onChange={(e) => select([row.id], e.target.checked)}
-                                        />
-                                    </td>
-                                )}
-                                {columns.map(({ header, cell }) => (
-                                    <td className="py-3 px-4 text-left" key={header}>
-                                        {cell(row)}
-                                    </td>
-                                ))}
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-                {!rows.length && !error && <p className="p-6">{isLoading ? "Loading..." : "Nothing here."}</p>}
-            </div>
+            <Table
+                rows={rows}
+                columns={columns}
+                sort={list.sort}
+                onSort={(sort) => list.set({ sort })}
+                selected={selected}
+                onSelect={onSelect}
+                empty={isLoading ? "Loading..." : error ? "" : "Nothing here."}
+            />
             <div className="flex mb-4">
                 <Button className="mr-auto" disabled={page <= 1} onClick={() => setPage(page - 1)}>
                     Previous

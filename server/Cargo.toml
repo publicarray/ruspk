@@ -75,6 +75,8 @@ actix-web-httpauth = "0.8.0"
 actix-web-grants = "3"
 jsonwebtoken = "8"
 rand = "0.8"
+# hidden prompt for `ruspk create-admin`
+rpassword = "7"
 bcrypt = "0.15.0"
 # argon2 = "0.3"
 # rand_core = { version = "0.6", features = ["std"] }

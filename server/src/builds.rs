@@ -2,7 +2,7 @@
 //! resynchronisation and deletion.
 
 use crate::spk::{self, Spk};
-use crate::{AppData, DbConn, GNUPG_TIMESTAMP_URL, PGP_KEY_PATH, STORAGE_PATH, filestorage, kernel};
+use crate::{AppData, DbConn, GNUPG_TIMESTAMP_URL, PGP_KEY_PATH, STORAGE_PATH, cdn, filestorage, kernel};
 use actix_web::web;
 use anyhow::{Context, Result, bail};
 use diesel::prelude::*;
@@ -253,6 +253,7 @@ async fn run_one(data: &web::Data<AppData>, action: Action, t: Target) -> Result
             set_storage(data, t.id, "local").await?;
             let _ = std::fs::remove_file(sidecar);
             filestorage::delete(&path).await?;
+            cdn::purge(vec![path]);
         }
         Action::ResyncFile => {
             let id = t.id;
@@ -413,7 +414,9 @@ async fn push(data: &web::Data<AppData>, id: i32, path: String) -> Result<()> {
         let _ = std::fs::remove_file(local(&file));
         Ok(())
     })
-    .await
+    .await?;
+    cdn::purge(vec![path]);
+    Ok(())
 }
 
 /// Reapply the metadata of an archive to its build and version.
@@ -670,6 +673,7 @@ pub async fn delete(data: web::Data<AppData>, what: Delete) -> Result<usize> {
     data.cache.clear();
 
     // the database no longer refers to these, so failures are only logged
+    let mut remote = Vec::new();
     for file in files {
         if file.remote
             && let Err(e) = filestorage::delete(&file.path).await
@@ -678,7 +682,11 @@ pub async fn delete(data: web::Data<AppData>, what: Delete) -> Result<usize> {
         }
         let _ = std::fs::remove_file(sidecar_path(&file.path));
         let _ = std::fs::remove_file(local(&file.path));
+        if file.remote {
+            remote.push(file.path);
+        }
     }
+    cdn::purge(remote);
     // names come from the database: never let an odd one escape its directory
     let safe = |name: &str| name.split('/').all(spk::is_valid_package_name);
     if let Some(directory) = directory.filter(|d| safe(&d.name)) {

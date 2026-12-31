@@ -11,11 +11,12 @@ python3 server/tests/compat/parity.py /tmp/ruspk-compat/codes.json  # package li
 python3 server/tests/compat/pages.py                                # package pages of the web UI
 python3 server/tests/compat/e2e.py                                  # publishing, admin, storage, statistics
 python3 server/tests/compat/accounts.py                             # registration, passwords, users
+python3 server/tests/compat/admin.py                                # admin lists, details, statistics, first account
 server/tests/compat/up.sh down
 ```
 
-`accounts.py` can run at the same time as the others, but `e2e.py` changes packages
-that `parity.py` and `pages.py` compare. `accounts.py` uses its own mail and Turnstile servers.
+The others can run at the same time, but `e2e.py` changes packages
+that `parity.py`, `pages.py` and `admin.py` compare. `accounts.py` uses its own mail and Turnstile servers.
 
 `migrations.sh [DUMP...]` runs on its own and compares `ruspk migrate` with
 spkrepo's migrations, starting from every revision.

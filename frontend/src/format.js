@@ -11,3 +11,8 @@ const LEVELS = [
 /** Rough number of downloads as shown by spkrepo, or `undefined` for few */
 export const formatDownloads = (count) => LEVELS.find(([level]) => count >= level)?.[1];
 export const formatDate = (value) => (value ? value.replace("T", " ").split(".")[0] : "-");
+export const formatDay = (value) => (value ? value.slice(0, 10) : "-");
+export const formatCount = (value) => (value ?? 0).toLocaleString();
+export const formatSize = (bytes) => (bytes ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : "-");
+export const versionName = (row) => `${row.upstream_version}-${row.revision}`;
+export const storageName = (value) => ({ local: "Local", remote: "Object storage" })[value] ?? value;

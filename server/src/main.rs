@@ -30,12 +30,15 @@ mod claims;
 use diesel::r2d2::{self, ConnectionManager};
 use std::time::Duration;
 
-use crate::api::*;
+use crate::api::{account, architecture, auth, build, firmware, package, screenshot, service, user, version};
 
+pub mod admin;
 pub mod api;
 pub mod builds;
 pub mod cache;
 pub mod catalog;
+pub mod cdn;
+pub mod cli;
 pub mod filestorage;
 pub mod ingest;
 pub mod kernel;
@@ -156,8 +159,18 @@ async fn main() -> std::io::Result<()> {
             let mut conn = Connection::establish(&db_url).map_err(std::io::Error::other)?;
             return migrate::run(&mut conn).map_err(|e| std::io::Error::other(format!("{e:#}")));
         }
+        Some(command @ ("create-admin" | "create-user")) => {
+            use diesel::Connection as _;
+            let mut conn = Connection::establish(&db_url).map_err(std::io::Error::other)?;
+            let is_admin = command == "create-admin";
+            if let Err(e) = cli::create_user(&mut conn, args, is_admin) {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         Some(other) => {
-            eprintln!("Unknown command: {other}\nUsage: ruspk [migrate | ingest-logs [DIRECTORY]]");
+            eprintln!("Unknown command: {other}\n{}", cli::USAGE);
             std::process::exit(2);
         }
     }
@@ -261,6 +274,10 @@ async fn main() -> std::io::Result<()> {
                 web::scope("/api")
                     .wrap(auth)
                     .service(auth::profile)
+                    .service(api::admin::dashboard)
+                    .service(api::admin::downloads)
+                    .service(api::admin::get_all)
+                    .service(api::admin::get)
                     .service(auth::generate_api_key)
                     .service(account::change_password)
                     .service(user::get_all)
@@ -279,6 +296,7 @@ async fn main() -> std::io::Result<()> {
                     .service(architecture::get_all)
                     .service(firmware::post)
                     .service(firmware::get_all)
+                    .service(service::post)
                     .service(version::delete)
                     .service(version::delete_id)
                     .service(screenshot::get_all)
@@ -290,7 +308,6 @@ async fn main() -> std::io::Result<()> {
                     )
                     .service(screenshot::delete)
                     .service(screenshot::delete_id)
-                    .service(package::get_managed)
                     .service(package::post)
                     .service(package::put)
                     .service(package::delete)

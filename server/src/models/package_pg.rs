@@ -1,4 +1,3 @@
-use crate::models::UserName;
 use crate::schema::*;
 use crate::{Connection, utils};
 use chrono::NaiveDateTime;
@@ -7,7 +6,6 @@ use diesel::dsl;
 use diesel::prelude::*;
 use diesel::sql_query;
 use diesel::sql_types::{Array, BigInt, Bool, Integer, Nullable, Text, Timestamp};
-use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize, Queryable, Identifiable, Debug, Clone)]
 #[diesel(table_name = package)]
@@ -190,78 +188,5 @@ impl DbPackage {
             .values(rows)
             .on_conflict_do_nothing()
             .execute(conn)
-    }
-}
-
-/// A package in the admin list
-#[derive(Serialize, Debug, Clone)]
-pub struct ManagedPackage {
-    pub id: i32,
-    pub name: String,
-    pub insert_date: Option<NaiveDateTime>,
-    pub author: Option<UserName>,
-    pub maintainers: Vec<UserName>,
-    pub download_count: i64,
-    pub recent_download_count: i64,
-    pub archived: bool,
-}
-
-#[derive(QueryableByName)]
-struct Activity {
-    #[diesel(sql_type = Integer)]
-    id: i32,
-    #[diesel(sql_type = BigInt)]
-    download_count: i64,
-    #[diesel(sql_type = BigInt)]
-    recent_download_count: i64,
-    #[diesel(sql_type = Bool)]
-    archived: bool,
-}
-
-impl ManagedPackage {
-    pub fn find_all(conn: &mut Connection, limit: i64, offset: i64, search_term: String) -> QueryResult<Vec<Self>> {
-        let rows: Vec<(DbPackage, Option<UserName>)> = package::table
-            .left_join(user::table)
-            .filter(package::name.ilike(utils::fuzzy_search(&search_term)))
-            .order(package::name)
-            .limit(limit)
-            .offset(offset)
-            .select((package::all_columns, (user::id, user::username).nullable()))
-            .load(conn)?;
-        let ids: Vec<i32> = rows.iter().map(|(package, _)| package.id).collect();
-        let mut maintainers: HashMap<i32, Vec<UserName>> = HashMap::new();
-        for (package, user) in package_user_maintainer::table
-            .inner_join(user::table)
-            .filter(package_user_maintainer::package_id.eq_any(&ids))
-            .order(user::username)
-            .select((package_user_maintainer::package_id, (user::id, user::username)))
-            .load::<(i32, UserName)>(conn)?
-        {
-            maintainers.entry(package).or_default().push(user);
-        }
-        let activity: Vec<Activity> = sql_query(
-            "SELECT p.id, COALESCE(dc.download_count, 0)::bigint AS download_count,
-                    COALESCE(dc.recent_download_count, 0)::bigint AS recent_download_count,
-                    NOT EXISTS (SELECT 1 FROM build b JOIN version v ON v.id = b.version_id
-                                WHERE v.package_id = p.id AND b.active) AS archived
-             FROM package p LEFT JOIN package_download_counts dc ON dc.package_id = p.id
-             WHERE p.id = ANY($1)",
-        )
-        .bind::<Array<Integer>, _>(&ids)
-        .load(conn)?;
-        let activity: HashMap<i32, Activity> = activity.into_iter().map(|row| (row.id, row)).collect();
-        Ok(rows
-            .into_iter()
-            .map(|(package, author)| Self {
-                maintainers: maintainers.remove(&package.id).unwrap_or_default(),
-                id: package.id,
-                name: package.name,
-                insert_date: package.insert_date,
-                author,
-                download_count: activity.get(&package.id).map_or(0, |a| a.download_count),
-                recent_download_count: activity.get(&package.id).map_or(0, |a| a.recent_download_count),
-                archived: activity.get(&package.id).is_none_or(|a| a.archived),
-            })
-            .collect())
     }
 }

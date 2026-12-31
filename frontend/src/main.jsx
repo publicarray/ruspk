@@ -6,13 +6,17 @@ import AdminLayout from "./components/layout-admin";
 import Layout from "./components/layout";
 import ArchitecturePage from "./pages/admin/architecture";
 import BuildPage from "./pages/admin/build";
+import BuildDetailsPage from "./pages/admin/build-details";
 import FirmwarePage from "./pages/admin/firmware";
 import AdminPage from "./pages/admin/index";
 import AdminPackagePage from "./pages/admin/package";
+import PackageDetailsPage from "./pages/admin/package-details";
 import ProfilePage from "./pages/admin/profile";
 import ScreenshotPage from "./pages/admin/screenshot";
+import ServicePage from "./pages/admin/service";
 import UserPage from "./pages/admin/user";
 import VersionPage from "./pages/admin/version";
+import VersionDetailsPage from "./pages/admin/version-details";
 import ConfirmPage from "./pages/confirm";
 import HomePage from "./pages/home";
 import LoginPage from "./pages/login";
@@ -43,12 +47,16 @@ createRoot(document.getElementById("root")).render(
                     <Route index element={<AdminPage />} />
                     <Route path="architecture" element={<ArchitecturePage />} />
                     <Route path="build" element={<BuildPage />} />
+                    <Route path="build/:id" element={<BuildDetailsPage />} />
                     <Route path="firmware" element={<FirmwarePage />} />
                     <Route path="package" element={<AdminPackagePage />} />
+                    <Route path="package/:id" element={<PackageDetailsPage />} />
                     <Route path="profile" element={<ProfilePage />} />
                     <Route path="screenshot" element={<ScreenshotPage />} />
+                    <Route path="service" element={<ServicePage />} />
                     <Route path="user" element={<UserPage />} />
                     <Route path="version" element={<VersionPage />} />
+                    <Route path="version/:id" element={<VersionDetailsPage />} />
                     <Route path="*" element={<NotFoundPage />} />
                 </Route>
             </Routes>

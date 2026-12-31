@@ -20,6 +20,7 @@ function Admin() {
                     <>
                         <NavLink to="/admin/architecture">Architecture</NavLink>
                         <NavLink to="/admin/firmware">Firmware</NavLink>
+                        <NavLink to="/admin/service">Service</NavLink>
                         <NavLink to="/admin/screenshot">Screenshot</NavLink>
                         <NavLink to="/admin/package">Package</NavLink>
                     </>

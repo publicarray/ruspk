@@ -115,6 +115,18 @@ class TS(http.server.BaseHTTPRequestHandler):
         s.send_response(200 if TS.ok else 500); s.end_headers(); s.wfile.write(m.group(0) if m else b'')
     def log_message(*a): pass
 ts=http.server.ThreadingHTTPServer(('127.0.0.1',55011),TS); threading.Thread(target=ts.serve_forever,daemon=True).start()
+purged=[]
+class CDN(http.server.BaseHTTPRequestHandler):
+    def do_PURGE(s): purged.append((s.path,s.headers['Fastly-Key'])); s.send_response(200); s.send_header('Content-Length','0'); s.end_headers()
+    def log_message(*a): pass
+cdn=http.server.ThreadingHTTPServer(('127.0.0.1',55012),CDN); threading.Thread(target=cdn.serve_forever,daemon=True).start()
+def purges(path):
+    """Was exactly this file purged since the last call? Purges run in the background."""
+    for _ in range(30):
+        if len(purged)>1: break
+        time.sleep(.1)
+    got=sorted(purged); purged.clear()
+    return path is None and not got or got==sorted([('/'+path,'cdn-key'),('/'+path.replace('[','%5B').replace(']','%5D'),'cdn-key')])
 B3=S+'/run/s3'
 for b_ in('pkgs','logs'): shutil.rmtree(B3+'/'+b_,ignore_errors=True); os.makedirs(B3+'/'+b_)
 os.makedirs(B3+'/logs/logs')
@@ -122,7 +134,7 @@ class R: pass
 def mc(*a):
     o=R(); d=B3+'/'+a[-1][2:]; o.stdout='\n'.join(os.path.join(x,f) for x,_,fs in os.walk(d) for f in fs).replace(B3,''); return o
 s3=dict(STORAGE_TYPE='s3',STORAGE_S3_API='http://127.0.0.1:55900',STORAGE_S3_REGION='us-east-1',STORAGE_S3_BUCKET='pkgs',STORAGE_S3_ID='minio',STORAGE_S3_SECRET_KEY='minio12345')
-p=start(55010,PGP_KEY_PATH=S+'/testkey.pem',GNUPG_TIMESTAMP_URL='http://127.0.0.1:55011/',**s3)
+p=start(55010,PGP_KEY_PATH=S+'/testkey.pem',GNUPG_TIMESTAMP_URL='http://127.0.0.1:55011/',CDN_PURGE_TOKEN='cdn-key',PACKAGES_CDN_HOST='http://127.0.0.1:55012',**s3)
 B='http://127.0.0.1:55010'
 def login(name,pw='s3cret'):
     s,b=req(B+'/login',json.dumps({'username':name,'password':pw}).encode(),'POST',{'Content-Type':'application/json'}); return s,(json.loads(b) if s==200 else None)
@@ -155,6 +167,7 @@ names=sorted(tarfile.open(fileobj=d).getnames()); print(names)
     s,b=act(dev,'activate',[bid]); check('developer cannot touch others packages',(s,b)==(200,[]),(s,b))
     check('developer cannot delete',api(dev,'DELETE',f'/api/build/{bid}')[0]==403)
     s,b=act(adm,'activate',[bid]); check('activate moves to object storage',s==200 and b[0]['status']=='ok' and not os.path.exists(DATA+'/'+path) and os.path.exists(DATA+'/'+path+'.json') and path.split('/')[-1] in mc('ls','-r','m/pkgs').stdout,(s,b,mc('ls','-r','m/pkgs').stdout))
+    check('CDN purged after upload',purges(path),purged)
     check('listed right after activation','zz-sig' in nas())
     check('sidecar readable by spkrepo format',json.load(open(DATA+'/'+path+'.json'))['calculated']['md5']==md5)
     sql(f"update version set maintainer='wrong' where id=(select version_id from build where id={bid}); update build set md5='x' where id={bid}")
@@ -162,6 +175,7 @@ names=sorted(tarfile.open(fileobj=d).getnames()); print(names)
     check('rehome refused while active',act(adm,'rehome',[bid])[1][0]['status']=='error')
     check('deactivate',act(adm,'deactivate',[bid])[1][0]['status']=='ok' and 'zz-sig' not in nas())
     b=act(adm,'rehome',[bid])[1]; check('rehome',b[0]['status']=='ok' and open(DATA+'/'+path,'rb').read()==raw and not os.path.exists(DATA+'/'+path+'.json') and 'zz' not in mc('ls','-r','m/pkgs').stdout,b)
+    check('CDN purged after rehome',purges(path),purged)
     b=act(adm,'unsign',[bid])[1]; new=open(DATA+'/'+path,'rb').read(); check('unsign',b[0]['status']=='ok' and 'syno_signature.asc' not in tarfile.open(fileobj=io.BytesIO(new)).getnames() and sql(f'select signed,md5 from build where id={bid}')=='f|'+hashlib.md5(new).hexdigest(),b)
     b=act(adm,'activate',[bid])[1]; check('unsigned cannot be activated when signing is on',b[0]['status']=='error',b)
     s,b=api(adm,'PUT','/api/build/active',{'id':bid,'active':True}); check('same via old endpoint -> 409',s==409,(s,b))
@@ -198,10 +212,12 @@ names=sorted(tarfile.open(fileobj=d).getnames()); print(names)
     left=mc('ls','-r','m/logs').stdout; check('processed log removed, broken one kept','a.log.gz' not in left and 'broken.log.gz' in left,left)
     os.makedirs(S+'/run/logdir',exist_ok=True); open(S+'/run/logdir/x.log','wb').write(log); subprocess.run([BIN,'ingest-logs',S+'/run/logdir'],env=e,cwd=S+'/run'); check('ingest from directory adds up',sql("select sum(count) from download_stat s join package p on p.id=s.package_id where p.name='zz-sig'")=='6' and not os.listdir(S+'/run/logdir'))
     # deletes
-    act(adm,'activate',[bid]); pid=sql("select id from package where name='zz-sig'"); s,b=api(adm,'DELETE',f'/api/package/{pid}'); check('delete package with rows, files and objects',s==200 and sql("select count(*) from package where name='zz-sig'")=='0' and not os.path.exists(DATA+'/zz-sig') and 'zz' not in mc('ls','-r','m/pkgs').stdout,(s,b))
+    act(adm,'activate',[bid]); purges(path); pid=sql("select id from package where name='zz-sig'"); s,b=api(adm,'DELETE',f'/api/package/{pid}'); check('delete package with rows, files and objects',s==200 and sql("select count(*) from package where name='zz-sig'")=='0' and not os.path.exists(DATA+'/zz-sig') and 'zz' not in mc('ls','-r','m/pkgs').stdout,(s,b))
+    check('CDN purged after delete',purges(path),purged)
     vid,n=sql("select v.id,count(b.id) from version v join package p on p.id=v.package_id join build b on b.version_id=v.id where p.name='zz-demo' group by 1").split('|'); one=sql(f"select min(id) from build where version_id={vid}")
     s,b=api(adm,'DELETE',f'/api/build/{one}'); check('delete one build',s==200 and sql(f"select count(*) from build where version_id={vid}")==str(int(n)-1),(s,b))
     s,b=api(adm,'DELETE','/api/version',{'id':int(vid)}); check('delete version',s==200 and sql(f"select count(*) from version where id={vid}")=='0' and os.listdir(DATA+'/zz-demo')==[],(s,b))
+    check('local files are not purged',purges(None),purged)
     check('server still healthy',req(B+'/nas?arch=apollolake&build=72806&language=enu')[0]==200)
 finally: p.terminate(); p.wait(); cleanup()
 print('FAILED' if fails else 'ALL PASSED',fails); print(open(S+'/run/e2e.log').read()[-1500:] if fails else '')

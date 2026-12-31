@@ -66,17 +66,6 @@ pub async fn get_architectures(data: web::Data<AppData>) -> Result<HttpResponse,
     Ok(HttpResponse::Ok().json(codes))
 }
 
-/// All packages with their author and maintainers, also those without versions
-#[get("/admin/package")]
-#[has_any_role("ADMIN", "PACKAGE_ADMIN")]
-pub async fn get_managed(req: HttpRequest, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let (limit, offset, q) = utils::handle_query_parameters(req.query_string());
-    let packages = web::block(move || anyhow::Ok(ManagedPackage::find_all(&mut *data.pool.get()?, limit, offset, q)?))
-        .await?
-        .map_err(server_error)?;
-    Ok(HttpResponse::Ok().json(packages))
-}
-
 #[derive(Deserialize)]
 pub struct PostPackage {
     name: String,

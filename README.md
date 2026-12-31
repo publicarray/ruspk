@@ -110,6 +110,14 @@ Settings for the build, as environment variables or Docker build arguments:
 
 ### Accounts
 
+Create the first administrator on the command line. It asks for a name, an
+address and a password (`create-user` does the same without roles):
+
+```sh
+ruspk create-admin
+# Docker: docker compose run --rm ruspk create-admin
+```
+
 Administrators edit users, their roles and the maintainers of packages in the web
 UI. Everyone can change their own password under Profile.
 

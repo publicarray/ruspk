@@ -8,27 +8,36 @@ import DeleteBtn from "../../components/delete-btn";
 import EditBtn from "../../components/edit-btn";
 import Field from "../../components/field";
 import Modal from "../../components/modal";
-import Search from "../../components/search";
+import { DetailsLink } from "../../components/details";
+import Filters, { YES_NO } from "../../components/filters";
 import Select from "../../components/select";
-import { formatBoolean, formatDate } from "../../format";
+import { formatBoolean, formatCount, formatDay } from "../../format";
 import { useProfile } from "../../profile";
 
 export default function AdminPackagePage() {
-    const list = useList("admin/package");
+    const list = useList("admin/package", "name");
     const { isAdmin } = useProfile();
     const { data: users } = useSWR("/api/username", get);
     // the package in the dialog, without an id for a new one
     const [editing, setEditing] = useState(null);
 
     const columns = [
-        { header: "Id", cell: (row) => row.id },
-        { header: "Name", cell: (row) => row.name },
-        { header: "Author", cell: (row) => row.author?.username },
+        {
+            header: "Name",
+            sort: "name",
+            cell: (row) => <DetailsLink to={list.link(`/admin/package/${row.id}`)}>{row.name}</DetailsLink>,
+        },
+        { header: "Author", sort: "author", cell: (row) => row.author?.username },
         { header: "Maintainers", cell: (row) => row.maintainers.map((user) => user.username).join(", ") },
-        { header: "Downloads", cell: (row) => row.download_count.toLocaleString() },
-        { header: "Last 90 days", cell: (row) => row.recent_download_count.toLocaleString() },
-        { header: "Archived", cell: (row) => formatBoolean(row.archived) },
-        { header: "Insert Date", cell: (row) => formatDate(row.insert_date) },
+        { header: "Downloads", sort: "download_count", cell: (row) => formatCount(row.download_count) },
+        {
+            header: "Last 90 days",
+            sort: "recent_download_count",
+            cell: (row) => formatCount(row.recent_download_count),
+        },
+        { header: "Last download", nowrap: true, sort: "last_download_date", cell: (row) => formatDay(row.last_download_date) },
+        { header: "Archived", sort: "archived", cell: (row) => formatBoolean(row.archived) },
+        { header: "Added", nowrap: true, sort: "insert_date", cell: (row) => formatDay(row.insert_date) },
         {
             header: "Actions",
             cell: (row) => (
@@ -58,7 +67,14 @@ export default function AdminPackagePage() {
     return (
         <>
             <h1 className="text-2xl my-4">Package</h1>
-            <Search list={list} label="Search by name" />
+            <Filters
+                list={list}
+                filters={[
+                    { name: "q", label: "Name" },
+                    { name: "author", label: "Author" },
+                    { name: "archived", label: "Archived", options: YES_NO },
+                ]}
+            />
             <DataTable list={list} columns={columns} />
             <Button disabled={!users} onClick={() => setEditing({})}>
                 Add Package
