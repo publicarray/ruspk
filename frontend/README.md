@@ -1,7 +1,7 @@
 # ruspk web UI
 
 A single-page application built with Vite, React and Tailwind CSS. ruspk serves
-the result of `npm run build` itself, see "Web UI" in the main README.
+the result of `npm run build` itself, see the main README.
 
 ```sh
 npm install
