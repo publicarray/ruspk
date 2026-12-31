@@ -1,4 +1,4 @@
-import { Navigate, Outlet } from "react-router";
+import { Navigate, Outlet, useLocation } from "react-router";
 import Nav, { NavLink } from "./nav";
 import { isLoggedIn } from "../api";
 import { useProfile } from "../profile";
@@ -9,7 +9,11 @@ export default function AdminLayout() {
 }
 
 function Admin() {
-    const { isAdmin, managesPackages, publishes } = useProfile();
+    const { profile, isAdmin, managesPackages, publishes } = useProfile();
+    const { pathname } = useLocation();
+    // the server refuses everything else until then
+    const { required, enabled } = profile?.two_factor ?? {};
+    if (required && !enabled && pathname !== "/admin/profile") return <Navigate to="/admin/profile" replace />;
     return (
         <div className="flex min-h-screen flex-col w-full dark:bg-gray-800 dark:text-white">
             <title>SynoCommunity - Admin</title>

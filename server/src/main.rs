@@ -49,6 +49,7 @@ pub mod models;
 pub mod password;
 pub mod ratelimit;
 pub mod spk;
+pub mod two_factor;
 pub mod ui;
 pub mod upload;
 pub mod utils;
@@ -173,12 +174,22 @@ async fn main() -> std::io::Result<()> {
             }
             return Ok(());
         }
+        Some("disable-2fa") => {
+            use diesel::Connection as _;
+            let mut conn = Connection::establish(&db_url).map_err(std::io::Error::other)?;
+            if let Err(e) = cli::disable_two_factor(&mut conn, args) {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         Some(other) => {
             eprintln!("Unknown command: {other}\n{}", cli::USAGE);
             std::process::exit(2);
         }
     }
 
+    two_factor::check_settings();
     let manager = ConnectionManager::<Connection>::new(db_url);
     let pool = r2d2::Pool::builder()
         .build(manager)
@@ -295,6 +306,10 @@ async fn main() -> std::io::Result<()> {
                     .service(api::admin::get)
                     .service(auth::generate_api_key)
                     .service(account::change_password)
+                    .service(api::two_factor::setup)
+                    .service(api::two_factor::enable)
+                    .service(api::two_factor::disable)
+                    .service(api::two_factor::renew_recovery)
                     .service(user::get_all)
                     .service(user::get_names)
                     .service(user::get_roles)

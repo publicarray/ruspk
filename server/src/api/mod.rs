@@ -7,6 +7,7 @@ pub mod firmware;
 pub mod package;
 pub mod screenshot;
 pub mod service;
+pub mod two_factor;
 pub mod user;
 pub mod version;
 

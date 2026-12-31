@@ -71,6 +71,8 @@ done
 # the first schema of ruspk, unused
 git -C "$repo" show d12b878:migrations/postgres/2020-05-16-052922_create_tables/up.sql | sql legacy
 
+# the one column that spkrepo does not have
+for db in fresh spkrepo; do sql $db -c 'alter table "user" add column ruspk_two_factor text'; done
 schema fresh > "$work/schema"; data fresh > "$work/fresh.data"; data spkrepo > "$work/spkrepo.data"
 # copies from before the statistics were inserted
 sed "/INTO public.download_stat /d; s/\(download_stat_id_seq', \)[0-9]*, true/\11, false/" "$work/spkrepo.data" > "$work/early.data"

@@ -45,6 +45,13 @@ pub const CONFIRM: Limit = Limit {
     window: HOUR,
 };
 
+/// Codes for two-factor login, per account. A guess is right about once in 333,000 times
+pub const CODE: Limit = Limit {
+    name: "code",
+    requests: 10,
+    window: HOUR,
+};
+
 /// End of the window and requests in it, by limit and client
 type Entries = HashMap<(&'static str, String), (Instant, u32)>;
 
@@ -54,6 +61,14 @@ pub struct RateLimiter(Mutex<Entries>);
 impl RateLimiter {
     pub fn allow(&self, limit: &Limit, client: String) -> bool {
         self.allow_at(limit, client, Instant::now())
+    }
+
+    /// Start again, after a success
+    pub fn forget(&self, limit: &Limit, client: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(limit.name, client));
     }
 
     fn allow_at(&self, limit: &Limit, client: String, now: Instant) -> bool {
@@ -106,6 +121,9 @@ mod tests {
         assert!(!allow("a", now));
         assert!(allow("b", now));
         assert!(limiter.allow_at(&CONFIRM, "a".to_string(), now));
+        assert!(allow("a", now + HOUR));
+        assert!((0..20).any(|_| !allow("a", now + HOUR)));
+        limiter.forget(&RESET, "a".to_string());
         assert!(allow("a", now + HOUR));
     }
 

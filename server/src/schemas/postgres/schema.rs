@@ -143,6 +143,7 @@ table! {
         active -> Bool,
         confirmed_at -> Nullable<Timestamp>,
         fs_uniquifier -> Varchar,
+        ruspk_two_factor -> Nullable<Text>,
     }
 }
 

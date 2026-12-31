@@ -140,6 +140,11 @@ UI. Everyone can change their own password under Profile.
 
 - **Resetting passwords** needs `SMTP_SERVER`, `SMTP_FROM` and `PUBLIC_URL`.
   A reset also removes the API key, a password change under Profile keeps it.
+- **Two-factor login** with an authenticator app can be turned on under Profile. It
+  needs `JWT_SECRET`, and `ruspk migrate` for its column in the database. Set
+  `TWO_FACTOR_REQUIRED=admin` (or `all`) to make it mandatory. Without phone and
+  recovery codes, another administrator can turn it off, or `ruspk disable-2fa -u NAME`
+  on the server. API keys and a spkrepo on the same database do not ask for codes.
 - **Registration** also needs a [Turnstile](https://developers.cloudflare.com/turnstile/)
   widget (`TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`) and is closed without one,
   as in spkrepo. New users confirm their address, then an administrator activates

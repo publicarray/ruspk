@@ -1,10 +1,12 @@
 use crate::api::account::MAX_USERNAME;
 use crate::api::{insert_error, server_error};
+use crate::claims::decode_jwt;
 use crate::models::*;
 use crate::{AppData, DbConn, DbId, utils};
 use actix_web::error::{ErrorConflict, ErrorNotFound, ErrorUnprocessableEntity};
 use actix_web::{Error, HttpRequest, HttpResponse, delete, get, post, put, web};
 use actix_web_grants::proc_macro::has_any_role;
+use actix_web_httpauth::extractors::bearer::BearerAuth;
 
 /// retrieve all users
 #[get("/user")]
@@ -91,13 +93,35 @@ pub async fn set_active(
     action: web::Path<String>,
     body: web::Json<Ids>,
     data: web::Data<AppData>,
+    credentials: BearerAuth,
 ) -> Result<HttpResponse, Error> {
+    if action.as_str() == "disable_two_factor" {
+        return disable_two_factor(body.into_inner().ids, data, credentials).await;
+    }
     let active = match action.as_str() {
         "activate" => true,
         "deactivate" => false,
         _ => return Err(ErrorNotFound("unknown action")),
     };
     let rows = change(data, move |conn| User::set_active(conn, &body.ids, active)).await?;
+    Ok(HttpResponse::Ok().json(rows))
+}
+
+/// For users who lost their phone and their recovery codes.
+async fn disable_two_factor(
+    ids: Vec<DbId>,
+    data: web::Data<AppData>,
+    credentials: BearerAuth,
+) -> Result<HttpResponse, Error> {
+    let username = decode_jwt(credentials.token())?.username;
+    let rows = change(data, move |conn| {
+        // otherwise a session that somebody left open would be enough
+        if Account::by_username(conn, &username)?.is_some_and(|me| ids.contains(&me.id)) {
+            return Err(ChangeError::Refused("Turn it off for yourself under Profile".into()));
+        }
+        Ok(Account::disable_two_factor(conn, &ids)?)
+    })
+    .await?;
     Ok(HttpResponse::Ok().json(rows))
 }
 

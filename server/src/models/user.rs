@@ -1,5 +1,6 @@
 use crate::models::DbRole;
 use crate::schema::*;
+use crate::two_factor::{self, State};
 use crate::{Connection, DbId, password, utils};
 use chrono::{NaiveDateTime, Utc};
 use diesel::Connection as _;
@@ -21,6 +22,9 @@ pub struct Account {
     pub confirmed_at: Option<NaiveDateTime>,
     /// Changes with the password, which ends all sessions, also those in spkrepo
     pub fs_uniquifier: String,
+    /// `two_factor::State`, if it is on
+    #[diesel(column_name = ruspk_two_factor)]
+    pub two_factor: Option<String>,
 }
 
 /// A user in the admin list
@@ -31,6 +35,7 @@ pub struct User {
     pub email: String,
     pub active: bool,
     pub confirmed_at: Option<NaiveDateTime>,
+    pub two_factor: bool,
     pub roles: Vec<String>,
 }
 
@@ -49,7 +54,17 @@ pub struct Profile {
     pub active: bool,
     pub api_key: Option<String>,
     pub confirmed_at: Option<NaiveDateTime>,
+    pub two_factor: TwoFactor,
     pub roles: Vec<DbRole>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct TwoFactor {
+    pub enabled: bool,
+    pub required: bool,
+    /// The server has the settings for it
+    pub available: bool,
+    pub recovery_codes: usize,
 }
 
 /// Why a change was not made
@@ -221,8 +236,75 @@ impl Account {
         digest(&["confirm", &self.fs_uniquifier, &self.email])
     }
 
+    pub fn enable_two_factor(&self, conn: &mut Connection, state: &State) -> QueryResult<Option<Self>> {
+        diesel::update(
+            user::table
+                .find(self.id)
+                .filter(user::fs_uniquifier.eq(&self.fs_uniquifier))
+                .filter(user::ruspk_two_factor.is_null()),
+        )
+        .set((
+            user::ruspk_two_factor.eq(state.to_text()),
+            user::fs_uniquifier.eq(random_hex::<16>()),
+        ))
+        .returning(Self::as_returning())
+        .get_result(conn)
+        .optional()
+    }
+
+    pub fn disable_two_factor(conn: &mut Connection, ids: &[DbId]) -> QueryResult<usize> {
+        diesel::update(user::table.filter(user::id.eq_any(ids).and(user::ruspk_two_factor.is_not_null())))
+            .set(user::ruspk_two_factor.eq(None::<String>))
+            .execute(conn)
+    }
+
+    /// Replace the state, unless it has changed since `self` was loaded
+    fn set_two_factor(&self, conn: &mut Connection, state: &State) -> QueryResult<bool> {
+        let rows = diesel::update(
+            user::table
+                .find(self.id)
+                .filter(user::ruspk_two_factor.eq(&self.two_factor)),
+        )
+        .set(user::ruspk_two_factor.eq(state.to_text()))
+        .execute(conn)?;
+        Ok(rows == 1)
+    }
+
+    /// Whether a two-factor or recovery code is valid. It cannot be used again,
+    /// also not by a request at the same time.
+    pub fn use_code(&self, conn: &mut Connection, code: &str) -> QueryResult<bool> {
+        let state = self.two_factor.as_deref().and_then(State::parse);
+        match state.and_then(|state| state.use_code(self.id, code, Utc::now().timestamp())) {
+            Some(state) => self.set_two_factor(conn, &state),
+            None => Ok(false),
+        }
+    }
+
+    /// New recovery codes instead of the old ones
+    pub fn renew_recovery(&self, conn: &mut Connection) -> QueryResult<Option<Vec<String>>> {
+        // `use_code` has just changed it
+        let Some(account) = Self::by_id(conn, self.id)? else {
+            return Ok(None);
+        };
+        let Some(mut state) = account.two_factor.as_deref().and_then(State::parse) else {
+            return Ok(None);
+        };
+        let codes = state.renew_recovery(self.id);
+        Ok(account.set_two_factor(conn, &state)?.then_some(codes))
+    }
+
     pub fn into_profile(self, roles: Vec<DbRole>) -> Profile {
         Profile {
+            two_factor: TwoFactor {
+                enabled: self.two_factor.is_some(),
+                required: two_factor::is_required(roles.iter().map(|role| role.name.as_str())),
+                available: two_factor::is_available(),
+                recovery_codes: self
+                    .two_factor
+                    .as_deref()
+                    .and_then(State::parse)
+                    .map_or(0, |state| state.recovery_left()),
+            },
             id: self.id,
             username: self.username,
             email: self.email,
@@ -272,14 +354,21 @@ fn check_confirmed(conn: &mut Connection, ids: &[DbId]) -> Result<(), ChangeErro
 
 impl User {
     pub fn find_all(conn: &mut Connection, limit: i64, offset: i64, search_term: String) -> QueryResult<Vec<User>> {
-        type Row = (DbId, String, String, bool, Option<NaiveDateTime>);
+        type Row = (DbId, String, String, bool, Option<NaiveDateTime>, bool);
         let search = utils::fuzzy_search(&search_term);
         let rows: Vec<Row> = user::table
             .filter(user::username.ilike(&search).or(user::email.ilike(&search)))
             .order((user::active.desc(), user::username))
             .limit(limit)
             .offset(offset)
-            .select((user::id, user::username, user::email, user::active, user::confirmed_at))
+            .select((
+                user::id,
+                user::username,
+                user::email,
+                user::active,
+                user::confirmed_at,
+                user::ruspk_two_factor.is_not_null(),
+            ))
             .load(conn)?;
         let ids: Vec<DbId> = rows.iter().map(|row| row.0).collect();
         let mut roles: HashMap<DbId, Vec<String>> = HashMap::new();
@@ -294,12 +383,13 @@ impl User {
         }
         Ok(rows
             .into_iter()
-            .map(|(id, username, email, active, confirmed_at)| User {
+            .map(|(id, username, email, active, confirmed_at, two_factor)| User {
                 id,
                 username,
                 email,
                 active,
                 confirmed_at,
+                two_factor,
                 roles: roles.remove(&id).unwrap_or_default(),
             })
             .collect())

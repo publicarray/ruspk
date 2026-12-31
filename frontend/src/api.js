@@ -44,8 +44,16 @@ export const put = (path, json) => request(path, { method: "PUT", json });
 export const del = (path) => request(path, { method: "DELETE" });
 export const postFile = (path, file) => request(path, { method: "POST", body: file });
 
-export async function login(email, password) {
-    localStorage.setItem(TOKEN, await post("/login", { email, password }));
+/** Throws an error with the message `two_factor_required` if the account needs a `code`. */
+export async function login(email, password, code) {
+    localStorage.setItem(TOKEN, await post("/login", { email, password, code }));
+}
+
+/** Ends all sessions, the server starts a new one. Returns the recovery codes. */
+export async function enableTwoFactor(password, secret, code) {
+    const { token, recovery_codes } = await post("/api/profile/two_factor", { password, secret, code });
+    localStorage.setItem(TOKEN, token);
+    return recovery_codes;
 }
 
 /** Changing the password ends all sessions, the server starts a new one. */

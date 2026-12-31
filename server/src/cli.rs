@@ -7,7 +7,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::io::{IsTerminal, Write};
 
 pub const USAGE: &str =
-    "Usage: ruspk [migrate | ingest-logs [DIRECTORY] | create-admin [OPTIONS] | create-user [OPTIONS]]
+    "Usage: ruspk [migrate | ingest-logs [DIRECTORY] | create-admin [OPTIONS] | create-user [OPTIONS]
+              | disable-2fa -u NAME]
 
 Options: -u, --username NAME   -e, --email ADDRESS   -p, --password PASSWORD
 ruspk asks for what is missing. Passwords on the command line are visible to
@@ -108,6 +109,23 @@ pub fn create_user(conn: &mut Connection, args: impl Iterator<Item = String>, ad
         println!("Created administrator {username}.");
     } else {
         println!("Created user {username}. An administrator can give them roles in the web UI.");
+    }
+    Ok(())
+}
+
+/// Turn off two-factor login, for an administrator who lost their phone and recovery codes.
+pub fn disable_two_factor(conn: &mut Connection, args: impl Iterator<Item = String>) -> Result<()> {
+    let options = parse(args)?;
+    let account = match (&options.username, &options.email) {
+        (Some(username), _) => Account::by_username(conn, username)?,
+        (None, Some(email)) => Account::by_email(conn, email)?,
+        (None, None) => bail!("Whose? Use -u NAME or -e ADDRESS"),
+    }
+    .context("There is no such user")?;
+    if Account::disable_two_factor(conn, &[account.id])? == 0 {
+        println!("Two-factor login is not on for {}.", account.username);
+    } else {
+        println!("Turned off two-factor login for {}.", account.username);
     }
     Ok(())
 }

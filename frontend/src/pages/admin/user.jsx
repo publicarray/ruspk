@@ -23,6 +23,7 @@ export default function UserPage() {
         { header: "E-mail", cell: (row) => row.email },
         { header: "Roles", cell: (row) => row.roles.join(", ") },
         { header: "Active", cell: (row) => formatBoolean(row.active) },
+        { header: "2FA", cell: (row) => formatBoolean(row.two_factor) },
         { header: "Confirmed", cell: (row) => formatDate(row.confirmed_at) },
         {
             header: "Actions",
@@ -38,7 +39,8 @@ export default function UserPage() {
         },
     ];
 
-    async function setActive(action) {
+    // activate, deactivate or disable_two_factor
+    async function run(action) {
         await list.change(() => post(`/api/user/action/${action}`, { ids: [...selected] }));
         setSelected(new Set());
     }
@@ -58,15 +60,27 @@ export default function UserPage() {
             <h1 className="text-2xl my-4">Users</h1>
             <Search list={list} label="Search by name or e-mail" />
             <DataTable list={list} columns={columns} selected={selected} onSelect={setSelected} />
-            <Button className="mr-4 mb-4" disabled={!selected.size} onClick={() => setActive("activate")}>
+            <Button className="mr-4 mb-4" disabled={!selected.size} onClick={() => run("activate")}>
                 Activate
             </Button>
             <Button
                 color="gray"
                 disabled={!selected.size}
-                onClick={() => window.confirm("Deactivate the selected users?") && setActive("deactivate")}
+                onClick={() => window.confirm("Deactivate the selected users?") && run("deactivate")}
             >
                 Deactivate
+            </Button>
+            <Button
+                className="ml-4"
+                color="gray"
+                disabled={!selected.size}
+                onClick={() =>
+                    window.confirm(
+                        "Turn off two-factor login for the selected users? Make sure that they asked for it themselves.",
+                    ) && run("disable_two_factor")
+                }
+            >
+                Turn off 2FA
             </Button>
             <Modal
                 isOpen={editing !== null}

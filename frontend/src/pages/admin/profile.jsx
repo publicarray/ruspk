@@ -2,6 +2,7 @@ import { useState } from "react";
 import { changePassword, post } from "../../api";
 import Button from "../../components/button";
 import Field from "../../components/field";
+import TwoFactor from "../../components/two-factor";
 import { useProfile } from "../../profile";
 
 function PasswordForm({ username }) {
@@ -94,6 +95,7 @@ export default function ProfilePage() {
                     {failure && <p className="text-red-500 font-bold mt-2">{failure}</p>}
                 </>
             )}
+            <TwoFactor username={data.username} state={data.two_factor} refresh={refresh} />
             <PasswordForm username={data.username} />
         </>
     );

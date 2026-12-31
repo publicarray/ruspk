@@ -11,6 +11,7 @@ python3 server/tests/compat/parity.py /tmp/ruspk-compat/codes.json  # package li
 python3 server/tests/compat/pages.py                                # package pages of the web UI
 python3 server/tests/compat/e2e.py                                  # publishing, admin, storage, statistics
 python3 server/tests/compat/accounts.py                             # registration, passwords, users
+python3 server/tests/compat/two_factor.py                           # two-factor login
 python3 server/tests/compat/admin.py                                # admin lists, details, statistics, first account
 python3 server/tests/compat/cache.py                                # cached and compressed responses
 python3 server/tests/compat/headers.py                              # cache and security headers, needs a built UI

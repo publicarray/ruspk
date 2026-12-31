@@ -30,6 +30,9 @@ RUST_BACKTRACE=1 CACHE_TTL=0 RUST_LOG="warn,ruspk=trace,actix_web=info" cargo ru
 # Unit tests
 cargo test
 
+# Turn off two-factor login for a user
+cargo run -- disable-2fa -u NAME
+
 # Create or upgrade the database
 cargo run -- migrate
 
@@ -44,7 +47,7 @@ cargo run -- ingest-logs [DIRECTORY]
 
 ### Database
 
-The schema must stay identical to spkrepo's (now 0.9.7). `migrations/postgres` mirrors spkrepo's Alembic migrations one to one, is embedded in the binary and runs with `ruspk migrate` (or the Diesel CLI). Each migration checks and updates spkrepo's `alembic_version`, so it can run repeatedly and `flask db upgrade` stays interchangeable. When spkrepo adds a migration, add the same one here and update `REVISION` in `migrate.rs`; never add schema changes of our own.
+The schema must stay identical to spkrepo's (now 0.9.7). `migrations/postgres` mirrors spkrepo's Alembic migrations one to one, is embedded in the binary and runs with `ruspk migrate` (or the Diesel CLI). Each migration checks and updates spkrepo's `alembic_version`, so it can run repeatedly and `flask db upgrade` stays interchangeable. When spkrepo adds a migration, add the same one here and update `REVISION` in `migrate.rs`; never add schema changes of our own. The only exception is the column `user.ruspk_two_factor`, whose migration has to stay valid for databases of any later revision.
 
 ```sh
 # Reset DB
@@ -93,6 +96,7 @@ server/             # Rust actix-web backend
     migrate.rs      # `ruspk migrate`: run the embedded migrations
     ingest.rs       # `ruspk ingest-logs`: CDN logs to download statistics
     password.rs     # hash and verify passwords like spkrepo
+    two_factor.rs   # authenticator codes (TOTP), recovery codes, who needs them
     claims.rs       # JWTs for logins and links in mails (HS512)
     mail.rs         # send mail in the background
     ratelimit.rs    # requests per client for logins and mails
@@ -135,6 +139,8 @@ frontend/           # web UI: public pages and admin
 **Cache and security headers**: `headers.rs` adds them to every response that has none. Fastly keeps responses by address alone, so everything that is not known to be public gets `no-store, private`; new public routes must be added to `cache_control`. Package lists stay `public` for POST too, which Fastly also keeps. The content security policy forbids inline scripts and styles and other hosts than the CDN and Turnstile, `CONTENT_SECURITY_POLICY` replaces it.
 
 **Accounts**: as in spkrepo, responses never tell whether an account exists, new accounts are inactive until an admin activates them, and registration is closed without Turnstile. Links in mails are signed tokens (`claims::LinkClaims`), because the schema has no place for them; `Account::reset_check` makes them work once. A reset also removes the API key, changing the password does not. Differences: ruspk refuses to activate unconfirmed accounts instead of refusing their login, and to remove the last active admin.
+
+**Two-factor login**: optional, or required for the roles in `TWO_FACTOR_REQUIRED` (then `auth::authenticate` only allows the profile until it is on). `POST /login` answers 401 `two_factor_required` until it gets a `code`. The state is JSON in `user.ruspk_two_factor`: the secret is encrypted with a key from `JWT_SECRET`, recovery codes are hashed and work without it. `Account::use_code` replaces the state only if it has not changed, so codes work once. API keys and spkrepo do not ask for codes.
 
 **Access**: deleting needs `admin`; managing all packages needs `package_admin`; `developer` is limited to packages the user maintains.
 

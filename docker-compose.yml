@@ -31,6 +31,7 @@ services:
       # without a value: taken from .env, or left out if it is not there
       PASSWORD_SALT:
       JWT_SECRET:
+      TWO_FACTOR_REQUIRED:
     ports:
       - 8080:8080
     logging:
