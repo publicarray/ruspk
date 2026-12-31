@@ -8,10 +8,15 @@ const PAGE_SIZE = 15;
 /** One page of an admin list. */
 export function useList(resource) {
     const [page, setPage] = useState(1);
-    const { data, error, isLoading, mutate } = useSWR(`/api/${resource}?page=${page}&size=${PAGE_SIZE}`, get, {
-        keepPreviousData: true,
-    });
+    const [search, setSearchText] = useState("");
+    const query = new URLSearchParams({ page, size: PAGE_SIZE, ...(search && { q: search }) });
+    const { data, error, isLoading, mutate } = useSWR(`/api/${resource}?${query}`, get, { keepPreviousData: true });
     const [failure, setFailure] = useState("");
+
+    function setSearch(text) {
+        setSearchText(text);
+        setPage(1);
+    }
 
     /** Run a change, show why it failed if it does, and reload the list. */
     async function change(action) {
@@ -23,7 +28,17 @@ export function useList(resource) {
         }
         await mutate();
     }
-    return { rows: data ?? [], error: failure || error?.message, isLoading, page, setPage, change, refresh: mutate };
+    return {
+        rows: data ?? [],
+        error: failure || error?.message,
+        isLoading,
+        page,
+        setPage,
+        search,
+        setSearch,
+        change,
+        refresh: mutate,
+    };
 }
 
 /**

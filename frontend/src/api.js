@@ -27,7 +27,7 @@ async function request(path, { method = "GET", json, body } = {}) {
     if (response.ok) return response.json();
 
     if (response.status === 401 && token && path.startsWith("/api/")) {
-        // expired, or the server was restarted without a fixed JWT_SECRET
+        // expired, password changed, or the server was restarted without a fixed JWT_SECRET
         logout();
         window.location.assign("/login");
     }
@@ -46,6 +46,11 @@ export const postFile = (path, file) => request(path, { method: "POST", body: fi
 
 export async function login(email, password) {
     localStorage.setItem(TOKEN, await post("/login", { email, password }));
+}
+
+/** Changing the password ends all sessions, the server starts a new one. */
+export async function changePassword(password, new_password) {
+    localStorage.setItem(TOKEN, await post("/api/profile/password", { password, new_password }));
 }
 
 /** All results of a paginated list, for one package. */

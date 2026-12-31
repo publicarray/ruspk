@@ -6,7 +6,17 @@
 
 use base64::Engine;
 use hmac::{Hmac, Mac};
+use lazy_static::lazy_static;
 use sha2::Sha512;
+use unicode_normalization::UnicodeNormalization;
+
+/// Rounds used by spkrepo (passlib's default for sha512_crypt)
+const ROUNDS: usize = 656_000;
+
+lazy_static! {
+    static ref PASSWORD_SALT: Option<String> = std::env::var("PASSWORD_SALT").ok();
+    static ref UNKNOWN_USER: String = hash("").expect("hashing works");
+}
 
 fn hmac(password: &str, salt: &str) -> String {
     let mut mac = Hmac::<Sha512>::new_from_slice(salt.as_bytes()).expect("HMAC accepts any key length");
@@ -23,11 +33,34 @@ fn matches(password: &str, hash: &str) -> bool {
 }
 
 pub fn verify(password: &str, hash: &str) -> bool {
-    verify_with(password, hash, std::env::var("PASSWORD_SALT").ok().as_deref())
+    verify_with(password, hash, PASSWORD_SALT.as_deref())
+}
+
+/// Take as long as `verify`, so that the time does not show which users exist.
+pub fn verify_unknown_user(password: &str) {
+    verify(password, &UNKNOWN_USER);
+}
+
+/// A hash that spkrepo accepts too when `PASSWORD_SALT` is its salt.
+pub fn hash(password: &str) -> anyhow::Result<String> {
+    hash_with(password, PASSWORD_SALT.as_deref(), ROUNDS)
+}
+
+fn hash_with(password: &str, salt: Option<&str>, rounds: usize) -> anyhow::Result<String> {
+    let mut password: String = password.nfkd().collect();
+    if let Some(salt) = salt {
+        password = hmac(&password, salt);
+    }
+    let params = sha_crypt::Sha512Params::new(rounds).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    sha_crypt::sha512_simple(&password, &params).map_err(|e| anyhow::anyhow!("{e:?}"))
 }
 
 fn verify_with(password: &str, hash: &str, salt: Option<&str>) -> bool {
-    salt.is_some_and(|salt| matches(&hmac(password, salt), hash)) || matches(password, hash)
+    // Flask-Security normalizes passwords, older versions of ruspk did not
+    let normalized: String = password.nfkd().collect();
+    salt.is_some_and(|salt| matches(&hmac(&normalized, salt), hash))
+        || matches(password, hash)
+        || (normalized != password && matches(&normalized, hash))
 }
 
 #[cfg(test)]
@@ -42,6 +75,17 @@ mod tests {
             assert!(!verify_with("wrong", hash, Some("password-salt")));
             assert!(!verify_with("s3cret", hash, Some("other")));
             assert!(!verify_with("s3cret", hash, None));
+        }
+    }
+
+    #[test]
+    fn accepts_own_hashes() {
+        for salt in [None, Some("password-salt")] {
+            let hash = hash_with("pa\u{df}w\u{f6}rd", salt, 1000).unwrap();
+            assert!(hash.starts_with("$6$rounds=1000$"), "{hash}");
+            // the same letters, typed as separate accents
+            assert!(verify_with("pa\u{df}wo\u{308}rd", &hash, salt));
+            assert!(!verify_with("password", &hash, salt));
         }
     }
 

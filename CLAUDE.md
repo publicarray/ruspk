@@ -37,7 +37,7 @@ cargo run -- migrate
 cargo run -- ingest-logs [DIRECTORY]
 ```
 
-`server/tests/compat/` compares ruspk with a real spkrepo on the same data. Run it after touching the catalog, uploads or build actions, and its `migrations.sh` after touching migrations.
+`server/tests/compat/` compares ruspk with a real spkrepo on the same data. Run it after touching the catalog, uploads, build actions or accounts, and its `migrations.sh` after touching migrations.
 
 ### Database
 
@@ -85,18 +85,21 @@ server/             # Rust actix-web backend
     ui.rs           # serves the built web UI
     migrate.rs      # `ruspk migrate`: run the embedded migrations
     ingest.rs       # `ruspk ingest-logs`: CDN logs to download statistics
-    password.rs     # verify passwords hashed by spkrepo
-    claims.rs       # JWT encode/decode (HS256)
+    password.rs     # hash and verify passwords like spkrepo
+    claims.rs       # JWTs for logins and links in mails (HS512)
+    mail.rs         # send mail in the background
+    ratelimit.rs    # requests per client for logins and mails
     filestorage.rs  # S3-compatible object storage
     utils.rs        # misc helpers
     api/            # REST API handlers (one file per resource)
       auth.rs       # POST /login, GET /api/profile, bearer token validator
+      account.rs    # registration, confirmation, password reset and change
       package.rs    # CRUD for packages
       build.rs      # CRUD for builds (links package version to architecture/firmware)
       version.rs    # CRUD for versions
       architecture.rs, firmware.rs, screenshot.rs, user.rs
     models/         # Diesel ORM structs + impl methods
-      user.rs       # login(), bcrypt password check, API key auth
+      user.rs       # Account (login, passwords, tokens) and User (admin list, roles)
       package_pg.rs  # package queries
       ...
     schemas/        # Diesel-generated schema.rs, one per DB backend
@@ -118,9 +121,11 @@ frontend/           # web UI: public pages and admin
 
 **Database**: PostgreSQL only. The `mysql` and `sqlite` features and their files are leftovers that do not compile.
 
-**Auth flow**: `POST /login` → bcrypt password check → JWT with role claims (`ROLE_ADMIN` etc.) → subsequent requests carry `Authorization: Bearer <token>` → `actix-web-httpauth` validator (`auth::validator`) decodes JWT and attaches permissions → `actix-web-grants` guards admin routes under `/api/`.
+**Auth flow**: `POST /login` → password check → JWT with the username and `Account::session` → subsequent requests carry `Authorization: Bearer <token>` → `actix-web-httpauth` validator (`auth::validator`) loads the user, checks that they are active and the password has not changed, and attaches the current roles (`ROLE_ADMIN` etc.) → `actix-web-grants` guards admin routes under `/api/`.
 
 **Package list cache**: `cache.rs` keeps serialized responses for `CACHE_TTL` seconds (default 1800, 0 disables). Call `data.cache.clear()` after changing packages, versions or builds.
+
+**Accounts**: as in spkrepo, responses never tell whether an account exists, new accounts are inactive until an admin activates them, and registration is closed without Turnstile. Links in mails are signed tokens (`claims::LinkClaims`), because the schema has no place for them; `Account::reset_check` makes them work once. Differences: ruspk refuses to activate unconfirmed accounts instead of refusing their login, and to remove the last active admin.
 
 **Access**: deleting needs `admin`; managing all packages needs `package_admin`; `developer` is limited to packages the user maintains.
 
@@ -132,6 +137,6 @@ frontend/           # web UI: public pages and admin
 
 Required: `DATABASE_URL`
 
-Key optional: `LISTEN`, `PORT`, `URL` (CDN prefix for package files), `PGP_KEY_PATH`, `JWT_SECRET`, `JWT_EXPIRATION_HOURS`, `CACHE_TTL`, `STORAGE_TYPE`/`STORAGE_PATH`, `TLS_KEY`/`TLS_CERT`, SMTP settings for email.
+Key optional: `LISTEN`, `PORT`, `URL` (CDN prefix for package files), `PGP_KEY_PATH`, `JWT_SECRET`, `JWT_EXPIRATION_HOURS`, `CACHE_TTL`, `STORAGE_TYPE`/`STORAGE_PATH`, `TLS_KEY`/`TLS_CERT`, `SMTP_*` and `PUBLIC_URL` for mail, `TURNSTILE_*` for registration, `CLIENT_IP_HEADER` behind a proxy.
 
 See `.env.example` for full reference.

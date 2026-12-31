@@ -83,33 +83,3 @@ pub fn rustls_client_config() -> ClientConfig {
         .with_root_certificates(root_store)
         .with_no_client_auth()
 }
-
-use crate::SMTP_FROM;
-use crate::SMTP_PASSWORD;
-use crate::SMTP_SERVER;
-use crate::SMTP_USERNAME;
-use lettre::message::header::ContentType;
-use lettre::transport::smtp::authentication::Credentials;
-use lettre::{Message, SmtpTransport, Transport};
-
-pub fn send_email(message: String, subject: &str, to: &str) {
-    let email = Message::builder()
-        .from((*SMTP_FROM).parse().unwrap())
-        .to(to.parse().unwrap())
-        .subject(subject.to_string())
-        .header(ContentType::TEXT_PLAIN)
-        .body(message)
-        .unwrap();
-
-    let creds = Credentials::new((*SMTP_USERNAME).clone(), (*SMTP_PASSWORD).clone());
-
-    // Open a remote connection to SMTP server
-    //let mailer = SmtpTransport::starttls_relay("")
-    let mailer = SmtpTransport::relay(&SMTP_SERVER).unwrap().credentials(creds).build();
-
-    // Send the email
-    match mailer.send(&email) {
-        Ok(_) => debug!("Email sent successfully! {}", subject),
-        Err(e) => warn!("Could not send email: {:?}", e),
-    }
-}

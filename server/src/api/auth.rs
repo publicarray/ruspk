@@ -1,46 +1,30 @@
-use crate::AppData;
 use crate::api::server_error;
-use crate::{claims, models::*};
-use actix_web::{Error, HttpResponse, error, get, post, web};
-use anyhow::Result;
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct Auth {
-    username: Option<String>,
-    email: Option<String>,
-    // token: Option<String>,
-    password: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct NewResetRequest {
-    email: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct ResetRequest {
-    token: String,
-    password: String,
-    password_confirmation: String,
-}
-
-use crate::claims::Claims;
+use crate::claims::{self, Claims};
+use crate::models::*;
+use crate::{AppData, ratelimit};
 use actix_web::dev::ServiceRequest;
+use actix_web::{Error, HttpRequest, HttpResponse, error, get, post, web};
 use actix_web_grants::permissions::AttachPermissions;
 use actix_web_grants::proc_macro::has_any_role;
 use actix_web_httpauth::extractors::bearer::BearerAuth;
+use anyhow::Result;
 
-// https://github.com/DDtKey/actix-web-grants/blob/main/examples/jwt-httpauth/src/main.rs
+#[derive(Deserialize)]
+pub struct Auth {
+    username: Option<String>,
+    email: Option<String>,
+    password: String,
+}
+
+/// Accept the token of an active user whose password has not changed since, and
+/// attach the user's current roles.
 pub async fn validator(
     req: ServiceRequest,
     credentials: BearerAuth,
 ) -> Result<ServiceRequest, (Error, ServiceRequest)> {
-    // We just get permissions from JWT
-    let result = claims::decode_jwt(credentials.token());
-    match result {
-        Ok(claims) => {
-            trace!("{:?}", claims);
-            req.attach(claims.permissions);
+    match authenticate(&req, credentials.token()).await {
+        Ok(roles) => {
+            req.attach(roles);
             Ok(req)
         }
         // required by `actix-web-httpauth` validator signature
@@ -48,83 +32,62 @@ pub async fn validator(
     }
 }
 
-// Login handler for generating a token.
-// cURL example:
-// ```sh
-//  curl --location --request POST 'http://localhost:8080/token' \
-//   --header 'Content-Type: application/json' \
-//   --data-raw '{
-//       "username": "JohnDoe",
-//       "permissions": ["ROLE_ADMIN"]
-//   }'
-// ```
-#[post("/login")]
-pub async fn login(info: web::Json<Auth>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let user_info = info.into_inner();
-    let mut conn = data.pool.get().expect("couldn't get db connection from pool");
-    let (user, roles) =
-        web::block(move || User::login(&mut conn, &user_info.username, &user_info.email, &user_info.password))
-            .await
-            .map_err(|e| {
-                debug!("{}", e);
-                error::ErrorInternalServerError(e)
-            })?
-            .map_err(|_| error::ErrorUnauthorized("invalid credentials"))?;
-
-    // [(role_ + role.name).to_uppercase()]
-    let role_str = roles
+async fn authenticate(req: &ServiceRequest, token: &str) -> Result<Vec<String>, Error> {
+    let claims = claims::decode_jwt(token)?;
+    let data = req
+        .app_data::<web::Data<AppData>>()
+        .cloned()
+        .ok_or_else(|| server_error(anyhow::anyhow!("no application data")))?;
+    let roles = web::block(move || {
+        let conn = &mut *data.pool.get()?;
+        let account = Account::by_username(conn, &claims.username)?
+            .filter(|account| account.active && account.session() == claims.session);
+        anyhow::Ok(match account {
+            Some(account) => Some(account.roles(conn)?),
+            None => None,
+        })
+    })
+    .await?
+    .map_err(server_error)?
+    .ok_or_else(|| error::ErrorUnauthorized("session has ended"))?;
+    Ok(roles
         .into_iter()
-        .map(|x| ("role_".to_owned() + x.name.as_str()).to_uppercase())
-        .collect::<Vec<_>>();
-    // Create a JWT
-    let claims = Claims::new(user.username, role_str);
-    let jwt = claims::create_jwt(claims)?;
-
-    // Return token for work with example handlers
-    Ok(HttpResponse::Ok().json(jwt))
+        .map(|role| format!("ROLE_{}", role.name.to_uppercase()))
+        .collect())
 }
 
-#[post("/newreset")]
-pub async fn new_reset(info: web::Json<NewResetRequest>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let user_info = info.into_inner();
-    let mut conn = data.pool.get().expect("couldn't get db connection from pool");
-    let (_user, _roles) = web::block(move || User::send_reset_link(&mut conn, &user_info.email))
-        .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
-
-    // Return token for work with example handlers
-    Ok(HttpResponse::Ok().json(""))
+/// Refuse clients that send too many requests.
+pub fn limit(req: &HttpRequest, data: &AppData, limit: &ratelimit::Limit) -> Result<(), Error> {
+    let client = ratelimit::client(req);
+    if data.limiter.allow(limit, client.clone()) {
+        return Ok(());
+    }
+    warn!("Too many {} requests from {client}", limit.name);
+    Err(error::ErrorTooManyRequests(
+        "Too many attempts, please try again later.",
+    ))
 }
 
-// #[post("/reset")]
-// pub async fn reset(info: web::Json<ResetRequest>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-//     let reset_info = info.into_inner();
-//     debug!("{:?}", reset_info);
-//     if (&reset_info.password != &reset_info.password_confirmation) {
-//         Ok(HttpResponse::NotFound().json("Passwords don't Match"));
-//     }
-//     let mut conn = data.pool.get().expect("couldn't get db connection from pool");
-//     let (_user, _roles) = web::block(move || User::reset_password_from_token(&mut conn, &reset_info.token, &reset_info.password))
-//         .await
-//         .map_err(|e| {
-//             debug!("{}", e);
-//             error::ErrorInternalServerError(e)
-//         })?
-//         .map_err(|e| {
-//             debug!("{}", e);
-//             error::ErrorInternalServerError(e)
-//         })?;
-
-//     // Return token for work with example handlers
-//     Ok(HttpResponse::Ok().json(""))
-// }
+/// Login with `username` or `email` and `password`. Returns a token for the
+/// `Authorization: Bearer` header.
+#[post("/login")]
+pub async fn login(req: HttpRequest, info: web::Json<Auth>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    limit(&req, &data, &ratelimit::LOGIN)?;
+    let account = web::block(move || {
+        let conn = &mut *data.pool.get()?;
+        anyhow::Ok(Account::login(
+            conn,
+            info.username.as_deref(),
+            info.email.as_deref(),
+            &info.password,
+        )?)
+    })
+    .await?
+    .map_err(server_error)?
+    .ok_or_else(|| error::ErrorUnauthorized("invalid credentials"))?;
+    let session = account.session();
+    Ok(HttpResponse::Ok().json(claims::create_jwt(Claims::new(account.username, session))?))
+}
 
 /// Replace the API key of the current user, as on spkrepo's profile page.
 #[post("/profile/api_key")]
@@ -140,17 +103,19 @@ pub async fn generate_api_key(data: web::Data<AppData>, credentials: BearerAuth)
 
 #[get("/profile")]
 pub async fn profile(data: web::Data<AppData>, credentials: BearerAuth) -> Result<HttpResponse, Error> {
-    let claims = claims::decode_jwt(credentials.token())?;
-    let mut conn = data.pool.get().expect("couldn't get db connection from pool");
-    let user = web::block(move || User::get(&mut conn, claims.username))
-        .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
-    Ok(HttpResponse::Ok().json(user))
+    let username = claims::decode_jwt(credentials.token())?.username;
+    let profile = web::block(move || {
+        let conn = &mut *data.pool.get()?;
+        anyhow::Ok(match Account::by_username(conn, &username)? {
+            Some(account) => {
+                let roles = account.roles(conn)?;
+                Some(account.into_profile(roles))
+            }
+            None => None,
+        })
+    })
+    .await?
+    .map_err(server_error)?
+    .ok_or_else(|| error::ErrorNotFound("user not found"))?;
+    Ok(HttpResponse::Ok().json(profile))
 }

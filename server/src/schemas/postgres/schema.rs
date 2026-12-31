@@ -142,6 +142,7 @@ table! {
         github_access_token -> Nullable<Varchar>,
         active -> Bool,
         confirmed_at -> Nullable<Timestamp>,
+        fs_uniquifier -> Varchar,
     }
 }
 

@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { login, post } from "../api";
-import AuthCard, { AuthInput } from "../components/auth-card";
+import useSWR, { useSWRConfig } from "swr";
+import { get, login, post } from "../api";
+import AuthCard, { AUTH_LINK, AuthInput, AuthLink } from "../components/auth-card";
 import Field from "../components/field";
 import Modal from "../components/modal";
 
 export default function LoginPage() {
     const navigate = useNavigate();
+    const { mutate } = useSWRConfig();
+    const { data: settings } = useSWR("/api/settings", get);
     const [processing, setProcessing] = useState(false);
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
@@ -19,6 +22,8 @@ export default function LoginPage() {
         setError("");
         try {
             await login(form.get("email"), form.get("password"));
+            // forget what the previous user could see
+            await mutate(() => true, undefined, { revalidate: false });
             navigate("/admin", { replace: true });
         } catch (e) {
             setError(e.status === 401 ? "Invalid Credentials" : e.message);
@@ -27,8 +32,7 @@ export default function LoginPage() {
     }
 
     async function resetPassword(form) {
-        await post("/newreset", { email: form.get("email") });
-        setMessage("Message sent, please check your inbox.");
+        setMessage((await post("/newreset", { email: form.get("email") })).message);
     }
 
     return (
@@ -41,13 +45,15 @@ export default function LoginPage() {
                 error={error}
                 message={message}
                 footer={
-                    <button
-                        type="button"
-                        onClick={() => setIsOpen(true)}
-                        className="transition duration-200 mx-5 px-5 py-4 text-sm rounded-lg text-gray-500 hover:bg-gray-100"
-                    >
-                        Forgot Password
-                    </button>
+                    settings?.mail && (
+                        <>
+                            <button type="button" onClick={() => setIsOpen(true)} className={AUTH_LINK}>
+                                Forgot Password
+                            </button>
+                            {settings.registration && <AuthLink to="/register">Register</AuthLink>}
+                            <AuthLink to="/confirm">Resend confirmation</AuthLink>
+                        </>
+                    )
                 }
             >
                 <AuthInput label="E-mail" type="email" name="email" autoComplete="username" />

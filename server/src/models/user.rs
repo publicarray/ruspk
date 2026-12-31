@@ -1,62 +1,48 @@
-use crate::DbId;
-use crate::{
-    Connection,
-    models::{DbRole, UserRole},
-};
-use crate::{schema::*, utils};
-use chrono::NaiveDateTime;
+use crate::models::DbRole;
+use crate::schema::*;
+use crate::{Connection, DbId, password, utils};
+use chrono::{NaiveDateTime, Utc};
 use diesel::Connection as _;
 use diesel::prelude::*;
+use rand::Rng;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 
-use anyhow::Result;
-
-use rand::distributions::Alphanumeric;
-use rand::{Rng, thread_rng};
-
-#[derive(Serialize, Deserialize, Identifiable, Queryable, Debug, Clone)]
+/// A user with the secrets that must not leave the server.
+#[derive(Queryable, Selectable, Clone)]
 #[diesel(table_name = user)]
-pub struct DbUser {
+pub struct Account {
     pub id: DbId,
     pub username: String,
     pub email: String,
     pub password: String,
     pub api_key: Option<String>,
-    pub github_access_token: Option<String>,
     pub active: bool,
     pub confirmed_at: Option<NaiveDateTime>,
+    /// Changes with the password, which ends all sessions, also those in spkrepo
+    pub fs_uniquifier: String,
 }
 
-#[derive(Serialize, Deserialize, Identifiable, Queryable, Debug, Clone)]
-#[diesel(table_name = user)]
-pub struct UserWithKey {
-    pub id: DbId,
-    pub username: String,
-    pub password: String,
-    pub email: String,
-    pub active: bool,
-    pub api_key: Option<String>,
-    pub confirmed_at: Option<NaiveDateTime>,
-}
-impl UserWithKey {
-    fn remove_password_from_output(&mut self) {
-        // FixMe
-        self.password = "".to_string();
-    }
-}
-
-#[derive(Serialize, Deserialize, Identifiable, Queryable, Debug, Clone)]
-#[diesel(table_name = user)]
+/// A user in the admin list
+#[derive(Serialize, Debug, Clone)]
 pub struct User {
     pub id: DbId,
     pub username: String,
     pub email: String,
     pub active: bool,
     pub confirmed_at: Option<NaiveDateTime>,
+    pub roles: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Identifiable, Queryable, Debug, Clone)]
-#[diesel(table_name = user)]
-pub struct UserRolesWithKey {
+#[derive(Serialize, Queryable, Debug, Clone)]
+pub struct UserName {
+    pub id: DbId,
+    pub username: String,
+}
+
+/// The profile of the current user
+#[derive(Serialize, Debug, Clone)]
+pub struct Profile {
     pub id: DbId,
     pub username: String,
     pub email: String,
@@ -66,18 +52,284 @@ pub struct UserRolesWithKey {
     pub roles: Vec<DbRole>,
 }
 
+/// Why a change was not made
+#[derive(Debug)]
+pub enum ChangeError {
+    Refused(String),
+    Db(diesel::result::Error),
+}
+
+impl From<diesel::result::Error> for ChangeError {
+    fn from(e: diesel::result::Error) -> Self {
+        Self::Db(e)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn digest(parts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part);
+    }
+    hex(&hash.finalize()[..16])
+}
+
+fn random_hex<const N: usize>() -> String {
+    let mut bytes = [0u8; N];
+    rand::rngs::OsRng.fill(&mut bytes[..]);
+    hex(&bytes)
+}
+
+impl Account {
+    pub fn by_id(conn: &mut Connection, id: DbId) -> QueryResult<Option<Self>> {
+        user::table.find(id).select(Self::as_select()).first(conn).optional()
+    }
+
+    pub fn by_username(conn: &mut Connection, username: &str) -> QueryResult<Option<Self>> {
+        user::table
+            .filter(user::username.eq(username))
+            .select(Self::as_select())
+            .first(conn)
+            .optional()
+    }
+
+    /// Ignores case, but prefers an exact match.
+    pub fn by_email(conn: &mut Connection, email: &str) -> QueryResult<Option<Self>> {
+        user::table
+            .filter(lower(user::email).eq(email.to_lowercase()))
+            .order((user::email.eq(email).desc(), user::id))
+            .select(Self::as_select())
+            .first(conn)
+            .optional()
+    }
+
+    /// The active user with this password
+    pub fn login(
+        conn: &mut Connection,
+        username: Option<&str>,
+        email: Option<&str>,
+        password: &str,
+    ) -> QueryResult<Option<Self>> {
+        let account = match (email, username) {
+            (Some(email), _) => Self::by_email(conn, email)?,
+            (None, Some(username)) => Self::by_username(conn, username)?,
+            (None, None) => None,
+        };
+        let Some(account) = account else {
+            password::verify_unknown_user(password);
+            return Ok(None);
+        };
+        Ok((password::verify(password, &account.password) && account.active).then_some(account))
+    }
+
+    /// Create an account as spkrepo does: inactive until an administrator
+    /// activates it. Returns `None` if the username or address is taken.
+    pub fn register(conn: &mut Connection, username: &str, email: &str, hash: &str) -> QueryResult<Option<Self>> {
+        if Self::by_email(conn, email)?.is_some() {
+            return Ok(None);
+        }
+        diesel::insert_into(user::table)
+            .values((
+                user::username.eq(username),
+                user::email.eq(email),
+                user::password.eq(hash),
+                user::active.eq(false),
+                user::fs_uniquifier.eq(random_hex::<16>()),
+            ))
+            .on_conflict_do_nothing()
+            .returning(Self::as_returning())
+            .get_result(conn)
+            .optional()
+    }
+
+    /// Set the password and end all sessions. Does nothing and returns `None`
+    /// if the password has been changed since `self` was loaded.
+    pub fn set_password(&self, conn: &mut Connection, hash: &str) -> QueryResult<Option<Self>> {
+        diesel::update(
+            user::table
+                .find(self.id)
+                .filter(user::fs_uniquifier.eq(&self.fs_uniquifier))
+                .filter(user::password.eq(&self.password)),
+        )
+        .set((user::password.eq(hash), user::fs_uniquifier.eq(random_hex::<16>())))
+        .returning(Self::as_returning())
+        .get_result(conn)
+        .optional()
+    }
+
+    pub fn confirm(&self, conn: &mut Connection) -> QueryResult<usize> {
+        diesel::update(user::table.find(self.id).filter(user::confirmed_at.is_null()))
+            .set(user::confirmed_at.eq(Utc::now().naive_utc()))
+            .execute(conn)
+    }
+
+    pub fn roles(&self, conn: &mut Connection) -> QueryResult<Vec<DbRole>> {
+        role::table
+            .inner_join(user_role::table)
+            .filter(user_role::user_id.eq(self.id))
+            .order(role::id)
+            .select((role::id, role::name, role::description))
+            .load(conn)
+    }
+
+    /// Identifies the sessions of the current password
+    pub fn session(&self) -> String {
+        digest(&["session", &self.fs_uniquifier])
+    }
+
+    /// Makes a reset link work only until the password changes
+    pub fn reset_check(&self) -> String {
+        digest(&["reset", &self.fs_uniquifier, &self.password, &self.email])
+    }
+
+    /// Makes a confirmation link work only for the address it was sent to
+    pub fn confirm_check(&self) -> String {
+        digest(&["confirm", &self.fs_uniquifier, &self.email])
+    }
+
+    pub fn into_profile(self, roles: Vec<DbRole>) -> Profile {
+        Profile {
+            id: self.id,
+            username: self.username,
+            email: self.email,
+            active: self.active,
+            api_key: self.api_key,
+            confirmed_at: self.confirmed_at,
+            roles,
+        }
+    }
+}
+
+diesel::define_sql_function! { fn lower(value: diesel::sql_types::Text) -> diesel::sql_types::Text; }
+
+/// There has to be somebody left who can undo a change.
+fn check_admin_left(conn: &mut Connection) -> Result<(), ChangeError> {
+    let admins: i64 = user_role::table
+        .inner_join(user::table)
+        .inner_join(role::table)
+        .filter(role::name.eq("admin").and(user::active.eq(true)))
+        .count()
+        .get_result(conn)?;
+    if admins == 0 {
+        return Err(ChangeError::Refused(
+            "At least one active administrator is needed".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// New accounts show that they own the address before they can be activated.
+/// Accounts that already are active are left alone.
+fn check_confirmed(conn: &mut Connection, ids: &[DbId]) -> Result<(), ChangeError> {
+    let unconfirmed: Vec<String> = user::table
+        .filter(user::id.eq_any(ids))
+        .filter(user::active.eq(false).and(user::confirmed_at.is_null()))
+        .order(user::username)
+        .select(user::username)
+        .load(conn)?;
+    if !unconfirmed.is_empty() {
+        return Err(ChangeError::Refused(format!(
+            "E-mail address not confirmed yet: {}",
+            unconfirmed.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 impl User {
     pub fn find_all(conn: &mut Connection, limit: i64, offset: i64, search_term: String) -> QueryResult<Vec<User>> {
-        user::table
-            .order(user::id.desc())
-            .filter(user::username.ilike(utils::fuzzy_search(&search_term)))
+        type Row = (DbId, String, String, bool, Option<NaiveDateTime>);
+        let search = utils::fuzzy_search(&search_term);
+        let rows: Vec<Row> = user::table
+            .filter(user::username.ilike(&search).or(user::email.ilike(&search)))
+            .order((user::active.desc(), user::username))
             .limit(limit)
             .offset(offset)
             .select((user::id, user::username, user::email, user::active, user::confirmed_at))
-            .load::<User>(conn)
+            .load(conn)?;
+        let ids: Vec<DbId> = rows.iter().map(|row| row.0).collect();
+        let mut roles: HashMap<DbId, Vec<String>> = HashMap::new();
+        for (id, name) in user_role::table
+            .inner_join(role::table)
+            .filter(user_role::user_id.eq_any(ids))
+            .order(role::id)
+            .select((user_role::user_id, role::name))
+            .load::<(DbId, String)>(conn)?
+        {
+            roles.entry(id).or_default().push(name);
+        }
+        Ok(rows
+            .into_iter()
+            .map(|(id, username, email, active, confirmed_at)| User {
+                id,
+                username,
+                email,
+                active,
+                confirmed_at,
+                roles: roles.remove(&id).unwrap_or_default(),
+            })
+            .collect())
     }
 
-    pub fn delete(conn: &mut Connection, id: DbId) -> QueryResult<usize> {
+    pub fn names(conn: &mut Connection) -> QueryResult<Vec<UserName>> {
+        user::table
+            .order(user::username)
+            .select((user::id, user::username))
+            .load(conn)
+    }
+
+    pub fn update(
+        conn: &mut Connection,
+        id: DbId,
+        username: &str,
+        roles: &[String],
+        active: bool,
+    ) -> Result<(), ChangeError> {
+        conn.transaction(|conn| {
+            if active {
+                check_confirmed(conn, &[id])?;
+            }
+            let role_ids: Vec<DbId> = role::table
+                .filter(role::name.eq_any(roles))
+                .select(role::id)
+                .load(conn)?;
+            if role_ids.len() != roles.len() {
+                return Err(ChangeError::Refused("Unknown role".into()));
+            }
+            let rows = diesel::update(user::table.find(id))
+                .set((user::username.eq(username), user::active.eq(active)))
+                .execute(conn)?;
+            if rows == 0 {
+                return Err(diesel::result::Error::NotFound.into());
+            }
+            diesel::delete(user_role::table.filter(user_role::user_id.eq(id))).execute(conn)?;
+            let new: Vec<_> = role_ids
+                .into_iter()
+                .map(|role| (user_role::user_id.eq(id), user_role::role_id.eq(role)))
+                .collect();
+            diesel::insert_into(user_role::table).values(new).execute(conn)?;
+            check_admin_left(conn)
+        })
+    }
+
+    pub fn set_active(conn: &mut Connection, ids: &[DbId], active: bool) -> Result<usize, ChangeError> {
+        conn.transaction(|conn| {
+            if active {
+                check_confirmed(conn, ids)?;
+            }
+            let rows = diesel::update(user::table.filter(user::id.eq_any(ids)))
+                .set(user::active.eq(active))
+                .execute(conn)?;
+            check_admin_left(conn)?;
+            Ok(rows)
+        })
+    }
+
+    pub fn delete(conn: &mut Connection, id: DbId) -> Result<usize, ChangeError> {
         conn.transaction(|conn| {
             diesel::delete(user_role::table.filter(user_role::user_id.eq(id))).execute(conn)?;
             diesel::delete(package_user_maintainer::table.filter(package_user_maintainer::user_id.eq(id)))
@@ -85,125 +337,19 @@ impl User {
             diesel::update(build::table.filter(build::publisher_user_id.eq(id)))
                 .set(build::publisher_user_id.eq(None::<DbId>))
                 .execute(conn)?;
-            diesel::delete(user::table.filter(user::id.eq(id))).execute(conn)
+            let rows = diesel::delete(user::table.filter(user::id.eq(id))).execute(conn)?;
+            check_admin_left(conn)?;
+            Ok(rows)
         })
     }
 
     /// Returns the new key, or `None` if there is no such active user.
     pub fn generate_api_key(conn: &mut Connection, username: &str) -> QueryResult<Option<String>> {
         // 32 random bytes as hex, like spkrepo
-        let bytes: [u8; 32] = rand::rngs::OsRng.r#gen();
-        let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let key = random_hex::<32>();
         let rows = diesel::update(user::table.filter(user::username.eq(username).and(user::active.eq(true))))
             .set(user::api_key.eq(&key))
             .execute(conn)?;
         Ok((rows == 1).then_some(key))
-    }
-
-    // Auth
-    pub fn get(conn: &mut Connection, username: String) -> Result<UserRolesWithKey> {
-        let mut user = Self::find_user(conn, &Some(username), &None)?;
-        user.remove_password_from_output(); //todo fix me
-        let roles = UserRole::belonging_to(&user)
-            .inner_join(role::table)
-            .select((role::id, role::name, role::description))
-            .load::<DbRole>(conn)?;
-        if !roles.is_empty() {
-            let u = UserRolesWithKey {
-                id: user.id,
-                username: user.username,
-                email: user.email,
-                active: user.active,
-                api_key: user.api_key,
-                confirmed_at: user.confirmed_at,
-                roles,
-            };
-            // user has at least one role
-            return Ok(u);
-        }
-        // todo: fix when there aren't roles assigned yet
-        Err(diesel::result::Error::NotFound.into())
-    }
-
-    fn find_user(conn: &mut Connection, username: &Option<String>, email: &Option<String>) -> Result<UserWithKey> {
-        if let Some(email) = email {
-            debug!("{:?}", email);
-            return Ok(user::table
-                .filter(user::email.eq(email).and(user::active.eq(true)))
-                .select((
-                    user::id,
-                    user::username,
-                    user::password,
-                    user::email,
-                    user::active,
-                    user::api_key,
-                    user::confirmed_at,
-                ))
-                .first::<UserWithKey>(conn)?);
-        } else if let Some(username) = username {
-            debug!("{:?}", username);
-            return Ok(user::table
-                .filter(user::username.eq(username).and(user::active.eq(true)))
-                .select((
-                    user::id,
-                    user::username,
-                    user::password,
-                    user::email,
-                    user::active,
-                    user::api_key,
-                    user::confirmed_at,
-                ))
-                .first::<UserWithKey>(conn)?);
-        }
-        Err(diesel::result::Error::NotFound.into())
-    }
-
-    pub fn login(
-        conn: &mut Connection,
-        username: &Option<String>,
-        email: &Option<String>,
-        password: &str,
-    ) -> Result<(UserWithKey, Vec<DbRole>)> {
-        let mut user = Self::find_user(conn, username, email)?;
-        let valid = crate::password::verify(password, &user.password);
-        if valid {
-            user.remove_password_from_output(); //todo fix me
-            let roles = UserRole::belonging_to(&user)
-                .inner_join(role::table)
-                .select((role::id, role::name, role::description))
-                .load::<DbRole>(conn)?;
-            if !roles.is_empty() {
-                // user has at least one role
-                return Ok((user, roles));
-            }
-        }
-        Err(diesel::result::Error::NotFound.into())
-    }
-
-    pub fn send_reset_link(conn: &mut Connection, email: &String) -> Result<(UserWithKey, Vec<DbRole>)> {
-        let user = user::table
-            .filter(user::email.eq(email).and(user::active.eq(true)))
-            .select((
-                user::id,
-                user::username,
-                user::password,
-                user::email,
-                user::active,
-                user::api_key,
-                user::confirmed_at,
-            ))
-            .first::<UserWithKey>(conn)?;
-
-        let token: String = thread_rng()
-            .sample_iter(&Alphanumeric)
-            .take(30)
-            .map(char::from)
-            .collect();
-        // todo: save token to db
-        let message = format!("Password Reset URL: https://127.0.0.1:8080/reset?t={}", token);
-
-        utils::send_email(message, "Synocommunity: Password Reset", &user.email);
-
-        Err(diesel::result::Error::NotFound.into())
     }
 }

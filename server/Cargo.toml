@@ -49,6 +49,7 @@ tar = "0.4"
 sha1 = "0.10"
 sha2 = "0.10"
 hmac = "0.12"
+unicode-normalization = "0.1"
 base64 = "0.22"
 flate2 = "1"
 sha-crypt = { version = "0.5", default-features = false, features = ["simple"] }

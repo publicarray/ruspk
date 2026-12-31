@@ -9,8 +9,12 @@ docker exec ruspk_db pg_dump -U ruspk -Fc ruspk > /tmp/ruspk.dump
 server/tests/compat/up.sh /tmp/ruspk.dump
 python3 server/tests/compat/parity.py /tmp/ruspk-compat/codes.json  # package lists
 python3 server/tests/compat/e2e.py                                  # publishing, admin, storage, statistics
+python3 server/tests/compat/accounts.py                             # registration, passwords, users
 server/tests/compat/up.sh down
 ```
+
+`accounts.py` can run at the same time as the others, but `e2e.py` changes packages
+that `parity.py` compares. `accounts.py` uses its own mail and Turnstile servers.
 
 `migrations.sh [DUMP...]` runs on its own and compares `ruspk migrate` with
 spkrepo's migrations, starting from every revision.

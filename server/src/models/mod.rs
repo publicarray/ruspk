@@ -70,18 +70,6 @@ pub struct DbPackageUserMaintainer {
     pub user_id: DbId,
 }
 
-#[derive(Serialize, Deserialize, Associations, Identifiable, Queryable, Debug, Clone)]
-#[diesel(belongs_to(DbRole, foreign_key = role_id))]
-#[diesel(belongs_to(DbUser, foreign_key = user_id))]
-#[diesel(belongs_to(User, foreign_key = user_id))]
-#[diesel(belongs_to(UserWithKey, foreign_key = user_id))]
-#[diesel(primary_key(user_id, role_id))]
-#[diesel(table_name = user_role)]
-pub struct UserRole {
-    pub user_id: DbId,
-    pub role_id: DbId,
-}
-
 #[derive(Serialize, Deserialize, Queryable, Identifiable, Debug, Clone)]
 #[diesel(primary_key(version_id, service_id))]
 #[diesel(table_name = version_service_dependency)]

@@ -1,3 +1,4 @@
+pub mod account;
 pub mod architecture;
 pub mod auth;
 pub mod build;
@@ -7,7 +8,7 @@ pub mod screenshot;
 pub mod user;
 pub mod version;
 
-use actix_web::error::{Error, ErrorConflict, ErrorInternalServerError};
+use actix_web::error::{Error, ErrorConflict, ErrorInternalServerError, ErrorNotFound};
 use actix_web_grants::permissions::{AuthDetails, RolesCheck};
 use actix_web_httpauth::extractors::bearer::BearerAuth;
 
@@ -26,11 +27,12 @@ pub fn maintainer_scope(auth: &AuthDetails, token: &BearerAuth) -> Result<Option
     Ok(Some(crate::claims::decode_jwt(token.token())?.username))
 }
 
-/// Like `server_error`, but tell the client when an entry already exists.
+/// Like `server_error`, but tell the client when an entry already exists or is missing.
 pub fn insert_error(e: diesel::result::Error) -> Error {
     use diesel::result::{DatabaseErrorKind, Error as DbError};
     match e {
         DbError::DatabaseError(DatabaseErrorKind::UniqueViolation, _) => ErrorConflict("Already exists"),
+        DbError::NotFound => ErrorNotFound("Not found"),
         e => server_error(e.into()),
     }
 }

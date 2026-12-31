@@ -2875,6 +2875,7 @@ dependencies = [
  "sha1",
  "sha2",
  "tar",
+ "unicode-normalization",
  "webpki-roots 0.25.2",
 ]
 

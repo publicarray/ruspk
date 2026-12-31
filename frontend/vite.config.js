@@ -11,7 +11,15 @@ export default defineConfig(({ mode }) => {
         plugins: [react(), tailwindcss()],
         server: {
             port: 3000,
-            proxy: { "/api": target, "/newreset": target, "/login": postOnly, "/reset": postOnly },
+            proxy: {
+                "/api": target,
+                "/newconfirm": target,
+                "/newreset": target,
+                "/confirm": postOnly,
+                "/login": postOnly,
+                "/register": postOnly,
+                "/reset": postOnly,
+            },
         },
     };
 });

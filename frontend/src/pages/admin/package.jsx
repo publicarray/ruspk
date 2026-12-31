@@ -1,45 +1,88 @@
 import { useState } from "react";
-import { del, post } from "../../api";
+import useSWR from "swr";
+import { del, get, post, put } from "../../api";
 import Button from "../../components/button";
+import Checkboxes from "../../components/checkboxes";
 import DataTable, { useList } from "../../components/data-table";
 import DeleteBtn from "../../components/delete-btn";
+import EditBtn from "../../components/edit-btn";
 import Field from "../../components/field";
 import Modal from "../../components/modal";
+import Search from "../../components/search";
+import Select from "../../components/select";
 import { formatDate } from "../../format";
+import { useProfile } from "../../profile";
 
 export default function AdminPackagePage() {
-    const list = useList("package");
-    const [isOpen, setIsOpen] = useState(false);
+    const list = useList("admin/package");
+    const { isAdmin } = useProfile();
+    const { data: users } = useSWR("/api/username", get);
+    // the package in the dialog, without an id for a new one
+    const [editing, setEditing] = useState(null);
 
     const columns = [
         { header: "Id", cell: (row) => row.id },
         { header: "Name", cell: (row) => row.name },
-        { header: "Author", cell: (row) => row.author },
+        { header: "Author", cell: (row) => row.author?.username },
+        { header: "Maintainers", cell: (row) => row.maintainers.map((user) => user.username).join(", ") },
         { header: "Insert Date", cell: (row) => formatDate(row.insert_date) },
         {
             header: "Actions",
             cell: (row) => (
-                <DeleteBtn
-                    what={`package ${row.name} with all its versions, builds and files`}
-                    onDelete={() => list.change(() => del(`/api/package/${row.id}`))}
-                />
+                <div className="flex">
+                    <EditBtn what={`package ${row.name}`} onClick={() => setEditing(row)} />
+                    {isAdmin && (
+                        <DeleteBtn
+                            what={`package ${row.name} with all its versions, builds and files`}
+                            onDelete={() => list.change(() => del(`/api/package/${row.id}`))}
+                        />
+                    )}
+                </div>
             ),
         },
     ];
 
-    async function add(form) {
-        await post("/api/package", { name: form.get("name") });
+    async function save(form) {
+        const people = {
+            author_id: form.get("author") ? Number(form.get("author")) : null,
+            maintainers: form.getAll("maintainers").map(Number),
+        };
+        if (editing.id) await put("/api/package", { id: editing.id, ...people });
+        else await post("/api/package", { name: form.get("name"), ...people });
         list.refresh();
     }
 
     return (
         <>
             <h1 className="text-2xl my-4">Package</h1>
+            <Search list={list} label="Search by name" />
             <DataTable list={list} columns={columns} />
-            <Button onClick={() => setIsOpen(true)}>Add Package</Button>
-            <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Add Package" submitLabel="Add" onSubmit={add}>
-                <Field data-autofocus label="Name:" name="name" maxLength="50" required />
-                <p className="text-sm">The package appears in the list once its first version has been published.</p>
+            <Button disabled={!users} onClick={() => setEditing({})}>
+                Add Package
+            </Button>
+            <Modal
+                isOpen={editing !== null && users !== undefined}
+                onClose={() => setEditing(null)}
+                title={editing?.id ? `Edit ${editing.name}` : "Add Package"}
+                submitLabel={editing?.id ? "Save" : "Add"}
+                onSubmit={save}
+            >
+                {!editing?.id && <Field data-autofocus label="Name:" name="name" maxLength="50" required />}
+                <Select label="Author:" name="author" defaultValue={editing?.author?.id ?? ""}>
+                    <option value="">Nobody</option>
+                    {users?.map((user) => (
+                        <option key={user.id} value={user.id}>
+                            {user.username}
+                        </option>
+                    ))}
+                </Select>
+                <Checkboxes
+                    legend="Maintainers:"
+                    name="maintainers"
+                    options={(users ?? []).map((user) => ({ value: user.id, label: user.username }))}
+                    checked={editing?.maintainers?.map((user) => user.id) ?? []}
+                />
+                <p className="text-sm">Maintainers with the developer role can publish new versions.</p>
             </Modal>
         </>
     );

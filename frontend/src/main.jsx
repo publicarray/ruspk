@@ -13,12 +13,14 @@ import ProfilePage from "./pages/admin/profile";
 import ScreenshotPage from "./pages/admin/screenshot";
 import UserPage from "./pages/admin/user";
 import VersionPage from "./pages/admin/version";
+import ConfirmPage from "./pages/confirm";
 import HomePage from "./pages/home";
 import LoginPage from "./pages/login";
 import LogoutPage from "./pages/logout";
 import NotFoundPage from "./pages/not-found";
 import PackagePage from "./pages/package";
 import PackagesPage from "./pages/packages";
+import RegisterPage from "./pages/register";
 import ResetPage from "./pages/reset";
 
 // New top-level paths also have to be added to PAGES in server/src/ui.rs
@@ -30,8 +32,10 @@ createRoot(document.getElementById("root")).render(
                     <Route index element={<HomePage />} />
                     <Route path="packages" element={<PackagesPage />} />
                     <Route path="package/:name" element={<PackagePage />} />
+                    <Route path="confirm" element={<ConfirmPage />} />
                     <Route path="login" element={<LoginPage />} />
                     <Route path="logout" element={<LogoutPage />} />
+                    <Route path="register" element={<RegisterPage />} />
                     <Route path="reset" element={<ResetPage />} />
                     <Route path="*" element={<NotFoundPage />} />
                 </Route>

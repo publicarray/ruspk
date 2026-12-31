@@ -14,7 +14,9 @@ lazy_static! {
 }
 
 /// First path segments of the pages in `frontend/src/main.jsx`
-const PAGES: [&str; 6] = ["admin", "login", "logout", "package", "packages", "reset"];
+const PAGES: [&str; 8] = [
+    "admin", "confirm", "login", "logout", "package", "packages", "register", "reset",
+];
 
 /// A browser that opens the site. Devices ask "/" for packages, always with parameters.
 pub fn is_home(method: &Method, query: &str) -> bool {

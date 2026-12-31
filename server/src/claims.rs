@@ -27,42 +27,100 @@ pub fn generate_secret() -> String {
     s
 }
 
-// https://github.com/DDtKey/actix-web-grants/blob/main/examples/jwt-httpauth/src/claims.rs
+/// A login. The roles are looked up for each request, so that changes to them
+/// take effect at once.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Claims {
     pub username: String,
-    pub permissions: Vec<String>,
+    /// `Account::session`: the token ends when the password changes
+    pub session: String,
     exp: i64,
 }
 
 impl Claims {
-    pub fn new(username: String, permissions: Vec<String>) -> Self {
+    pub fn new(username: String, session: String) -> Self {
         Self {
             username,
-            permissions,
+            session,
             exp: (Utc::now() + Duration::hours(*JWT_EXPIRATION_HOURS)).timestamp(),
         }
     }
 }
 
-/// Create a json web token (JWT)
-pub(crate) fn create_jwt(claims: Claims) -> Result<String, Error> {
+/// What a link in a mail allows
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
+pub(crate) enum Purpose {
+    Reset,
+    Confirm,
+}
+
+/// Links in mails carry all their state: spkrepo's schema has no place for it.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct LinkClaims {
+    purpose: Purpose,
+    pub user_id: crate::DbId,
+    /// `Account::reset_check` or `Account::confirm_check`
+    pub check: String,
+    exp: i64,
+}
+
+fn encode<T: Serialize>(claims: &T) -> Result<String, Error> {
     let header = Header::new(Algorithm::HS512); // sha512 algorithm
     let encoding_key = EncodingKey::from_secret(JWT_SECRET.as_bytes());
-    jsonwebtoken::encode(&header, &claims, &encoding_key).map_err(|e| ErrorUnauthorized(e.to_string()))
+    jsonwebtoken::encode(&header, claims, &encoding_key).map_err(|e| ErrorUnauthorized(e.to_string()))
+}
+
+fn decode<T: serde::de::DeserializeOwned>(token: &str) -> Result<T, Error> {
+    let decoding_key = DecodingKey::from_secret(JWT_SECRET.as_bytes());
+    jsonwebtoken::decode::<T>(token, &decoding_key, &Validation::new(Algorithm::HS512))
+        .map(|data| data.claims)
+        .map_err(|e| ErrorUnauthorized(e.to_string()))
+}
+
+/// Create a json web token (JWT)
+pub(crate) fn create_jwt(claims: Claims) -> Result<String, Error> {
+    encode(&claims)
 }
 
 /// Decode a json web token (JWT)
 pub(crate) fn decode_jwt(token: &str) -> Result<Claims, Error> {
-    // let header = decode_header(&token)?;
-    // let algorithm = match header.alg {
-    //     "HS256" => Algorithm::HS256,
-    //     "HS384" => Algorithm::HS384,
-    //     "HS512" => Algorithm::HS512
-    // };
-    let algorithm = Algorithm::HS512;
-    let decoding_key = DecodingKey::from_secret(JWT_SECRET.as_bytes());
-    jsonwebtoken::decode::<Claims>(token, &decoding_key, &Validation::new(algorithm))
-        .map(|data| data.claims)
-        .map_err(|e| ErrorUnauthorized(e.to_string()))
+    decode(token)
+}
+
+pub(crate) fn create_link_token(
+    purpose: Purpose,
+    user_id: crate::DbId,
+    check: String,
+    valid: Duration,
+) -> Result<String, Error> {
+    let exp = (Utc::now() + valid).timestamp();
+    encode(&LinkClaims {
+        purpose,
+        user_id,
+        check,
+        exp,
+    })
+}
+
+pub(crate) fn decode_link_token(purpose: Purpose, token: &str) -> Option<LinkClaims> {
+    decode::<LinkClaims>(token)
+        .ok()
+        .filter(|claims| claims.purpose == purpose)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_only_work_for_their_purpose() {
+        let reset = create_link_token(Purpose::Reset, 1, "x".into(), Duration::hours(1)).unwrap();
+        assert_eq!(decode_link_token(Purpose::Reset, &reset).unwrap().user_id, 1);
+        assert!(decode_link_token(Purpose::Confirm, &reset).is_none());
+        assert!(decode_jwt(&reset).is_err());
+        let login = create_jwt(Claims::new("me".into(), "x".into())).unwrap();
+        assert!(decode_link_token(Purpose::Reset, &login).is_none());
+        let old = create_link_token(Purpose::Reset, 1, "x".into(), Duration::hours(-1)).unwrap();
+        assert!(decode_link_token(Purpose::Reset, &old).is_none());
+    }
 }

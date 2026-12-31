@@ -108,6 +108,24 @@ Settings for the build, as environment variables or Docker build arguments:
   of ruspk itself.
 - `VITE_API_URL`: the URL of ruspk, only needed to host the UI somewhere else.
 
+### Accounts
+
+Administrators edit users, their roles and the maintainers of packages in the web
+UI. Everyone can change their own password under Profile.
+
+- **Resetting passwords** needs `SMTP_SERVER`, `SMTP_FROM` and `PUBLIC_URL`.
+- **Registration** also needs a [Turnstile](https://developers.cloudflare.com/turnstile/)
+  widget (`TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`) and is closed without one,
+  as in spkrepo. New users confirm their address, then an administrator activates
+  them.
+- Set `JWT_SECRET`, or links in mails stop working when ruspk restarts.
+- Set `PASSWORD_SALT` to spkrepo's `SECURITY_PASSWORD_SALT` before anyone sets a
+  password if both use the same database.
+- Behind a proxy, set `CLIENT_IP_HEADER`. Otherwise all clients share one limit of
+  20 logins per minute and 10 mails per hour.
+
+See `.env.example` for all settings.
+
 ### Test the API
 
 ```sh

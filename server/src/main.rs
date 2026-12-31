@@ -39,9 +39,11 @@ pub mod catalog;
 pub mod filestorage;
 pub mod ingest;
 pub mod kernel;
+pub mod mail;
 pub mod migrate;
 pub mod models;
 pub mod password;
+pub mod ratelimit;
 pub mod spk;
 pub mod ui;
 pub mod upload;
@@ -111,21 +113,6 @@ lazy_static! {
     pub static ref STORAGE_S3_BUCKET: String = std::env::var("STORAGE_S3_BUCKET").unwrap_or_else(|_| "".to_string());
 
     #[derive(Copy, Clone, Debug)]
-    pub static ref SMTP_SERVER: String = std::env::var("SMTP_SERVER").unwrap_or_else(|_| "".to_string());
-
-    #[derive(Copy, Clone, Debug)]
-    pub static ref SMTP_PORT: String = std::env::var("SMTP_PORT").unwrap_or_else(|_| "".to_string());
-
-    #[derive(Copy, Clone, Debug)]
-    pub static ref SMTP_USERNAME: String = std::env::var("SMTP_USERNAME").unwrap_or_else(|_| "".to_string());
-
-    #[derive(Copy, Clone, Debug)]
-    pub static ref SMTP_PASSWORD: String = std::env::var("SMTP_PASSWORD").unwrap_or_else(|_| "".to_string());
-
-    #[derive(Copy, Clone, Debug)]
-    pub static ref SMTP_FROM: String = std::env::var("SMTP_FROM").unwrap_or_else(|_| "".to_string());
-
-    #[derive(Copy, Clone, Debug)]
     pub static ref PGP_KEY_PATH: String = std::env::var("PGP_KEY_PATH").unwrap_or_else(|_| "pgpkey.pem".to_string());
 
     #[derive(Copy, Clone, Debug)]
@@ -136,6 +123,7 @@ pub struct AppData {
     pool: DbPool,
     cache: cache::Cache,
     keyring: Option<String>,
+    limiter: ratelimit::RateLimiter,
 }
 
 #[actix_rt::main]
@@ -214,6 +202,7 @@ async fn main() -> std::io::Result<()> {
         pool,
         cache: cache::Cache::new(Duration::from_secs(utils::str_to_u64(&CACHE_TTL))),
         keyring: pgp_key,
+        limiter: ratelimit::RateLimiter::default(),
     });
     // Start HTTP server
     let server = HttpServer::new(move || {
@@ -254,8 +243,12 @@ async fn main() -> std::io::Result<()> {
                     .route(web::post().to(upload::post)),
             )
             .service(auth::login)
-            .service(auth::new_reset)
-            //.service(auth::reset)
+            .service(account::settings)
+            .service(account::request_reset)
+            .service(account::reset)
+            .service(account::register)
+            .service(account::request_confirmation)
+            .service(account::confirm)
             // home /packages
             .service(package::get_all)
             // home /package detail view
@@ -268,8 +261,14 @@ async fn main() -> std::io::Result<()> {
                     .wrap(auth)
                     .service(auth::profile)
                     .service(auth::generate_api_key)
+                    .service(account::change_password)
                     .service(user::get_all)
+                    .service(user::get_names)
+                    .service(user::get_roles)
+                    .service(user::put)
+                    .service(user::set_active)
                     .service(user::delete)
+                    .service(user::delete_id)
                     .service(build::delete)
                     .service(build::active)
                     .service(build::run_action)
@@ -290,7 +289,9 @@ async fn main() -> std::io::Result<()> {
                     )
                     .service(screenshot::delete)
                     .service(screenshot::delete_id)
+                    .service(package::get_managed)
                     .service(package::post)
+                    .service(package::put)
                     .service(package::delete)
                     .service(package::delete_id),
             )
