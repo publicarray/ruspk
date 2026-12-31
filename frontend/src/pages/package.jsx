@@ -77,7 +77,9 @@ export default function PackagePage() {
             <title>{`SynoCommunity - ${title}`}</title>
             <div className="sm:flex">
                 <PackageIcon
-                    className={`rounded-xl mb-2 mr-4 ${data.archived ? "grayscale-60" : ""}`}
+                    className={`size-24 md:size-32 shrink-0 object-contain rounded-xl my-4 mr-6 ${data.archived ? "grayscale-60" : ""}`}
+                    width="128"
+                    height="128"
                     name={name}
                     revision={data.revision}
                 />

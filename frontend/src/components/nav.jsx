@@ -1,14 +1,26 @@
 import { Link } from "react-router";
 import ThemeChanger from "./theme-changer";
 
+const NAV_LINK =
+    "leading-loose md:h-12 px-4 xl:px-3 py-2 rounded-lg transition-all hover:bg-gray-200 dark:hover:bg-gray-700";
+
 export function NavLink({ to, children }) {
     return (
         <Link
             to={to}
-            className="leading-loose md:h-12 px-4 xl:px-3 py-2 rounded-lg transition-all hover:bg-gray-200 dark:hover:bg-gray-700"
+            className={NAV_LINK}
         >
             {children}
         </Link>
+    );
+}
+
+/** A link to another site that looks like the others */
+export function NavExternal({ href, children }) {
+    return (
+        <a href={href} className={NAV_LINK}>
+            {children}
+        </a>
     );
 }
 

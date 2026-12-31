@@ -1,30 +1,39 @@
 import { Link, useSearchParams } from "react-router";
 import useSWR from "swr";
 import { get } from "../api";
-import { useArch } from "../arch";
+import { rememberArch, useArch } from "../arch";
 import { ArchivedBadge, DownloadsBadge } from "../components/badges";
 import Button from "../components/button";
 import DeviceFilter from "../components/device-filter";
 import { PackageIcon } from "../components/image";
 
-const PAGE_SIZE = 60;
+// the most the server returns at once
+const PAGE_SIZE = 100;
 
 function Cards({ rows, arch }) {
     return (
-        <div className="flex flex-wrap overflow-x-hidden">
+        <div className="grid grid-cols-1 gap-3 px-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
             {rows.map((row) => (
                 <Link
                     key={row.name}
                     to={{ pathname: `/package/${encodeURIComponent(row.name)}`, search: arch && `arch=${arch}` }}
-                    title={row.description}
-                    className={`text-black bg-gray-100 hover:bg-gray-200 dark:text-gray-300 dark:bg-gray-900 dark:hover:bg-gray-700 p-4 m-2 flex-auto rounded-md md:w-72 text-center ${row.archived ? "opacity-60 grayscale-60" : ""}`}
+                    className={`flex gap-4 p-3 rounded-lg text-black bg-gray-100 hover:bg-gray-200 dark:text-gray-300 dark:bg-gray-900 dark:hover:bg-gray-700 ${row.archived ? "opacity-60 grayscale-60" : ""}`}
                 >
-                    <h2 className="text-2xl mb-2">{row.displayname ?? row.name}</h2>
-                    <PackageIcon className="rounded-xl mb-2 mx-auto" name={row.name} revision={row.revision} />
-                    <p className="text-gray-500 dark:text-gray-400 text-sm mb-1">
-                        v{row.version}-{row.revision}
-                    </p>
-                    {row.archived ? <ArchivedBadge /> : <DownloadsBadge count={row.recent_download_count} />}
+                    <PackageIcon
+                        className="size-16 shrink-0 rounded-lg object-contain"
+                        width="64"
+                        height="64"
+                        name={row.name}
+                        revision={row.revision}
+                    />
+                    <div className="min-w-0 flex-1">
+                        <h3 className="text-lg font-semibold leading-tight truncate">{row.displayname ?? row.name}</h3>
+                        <p className="flex flex-wrap items-center gap-x-2 text-sm text-gray-500 dark:text-gray-400">
+                            v{row.version}-{row.revision}
+                            {row.archived ? <ArchivedBadge /> : <DownloadsBadge count={row.recent_download_count} />}
+                        </p>
+                        <p className="mt-1 text-sm line-clamp-2">{row.description}</p>
+                    </div>
                 </Link>
             ))}
         </div>
@@ -39,7 +48,7 @@ export default function PackagesPage() {
     const { data, error } = useSWR(
         `/api/package?${new URLSearchParams({ page, size: PAGE_SIZE, q: search, ...(arch && { arch }) })}`,
         get,
-        { keepPreviousData: true },
+        { keepPreviousData: true, onSuccess: () => rememberArch(arch) },
     );
     const show = (page, q) => {
         setParams({ ...(arch && { arch }), ...(q && { q }), ...(page > 1 && { page }) });
@@ -49,7 +58,7 @@ export default function PackagesPage() {
     const archived = data?.filter((row) => row.archived) ?? [];
 
     return (
-        <main>
+        <main className="max-w-screen-2xl mx-auto">
             <title>SynoCommunity - Packages</title>
             <h1 className="sr-only">Packages</h1>
             <div className="p-4 flex flex-wrap gap-2">
@@ -102,18 +111,21 @@ export default function PackagesPage() {
                     <Cards rows={archived} arch={arch} />
                 </section>
             )}
-            <div className="flex m-4">
-                <Button className="mr-auto" disabled={page <= 1} onClick={() => show(page - 1, search)}>
-                    Previous
-                </Button>
-                <Button
-                    className="ml-auto"
-                    disabled={!data || data.length < PAGE_SIZE}
-                    onClick={() => show(page + 1, search)}
-                >
-                    Next
-                </Button>
-            </div>
+            {(page > 1 || data?.length === PAGE_SIZE) && (
+                <div className="flex items-center m-4">
+                    <Button className="mr-auto" disabled={page <= 1} onClick={() => show(page - 1, search)}>
+                        Previous
+                    </Button>
+                    <span>Page {page}</span>
+                    <Button
+                        className="ml-auto"
+                        disabled={!data || data.length < PAGE_SIZE}
+                        onClick={() => show(page + 1, search)}
+                    >
+                        Next
+                    </Button>
+                </div>
+            )}
         </main>
     );
 }

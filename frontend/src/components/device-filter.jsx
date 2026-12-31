@@ -1,6 +1,7 @@
 import { useState } from "react";
 import useSWR from "swr";
 import { get } from "../api";
+import { MODELS_URL } from "../links";
 
 const INPUT = "rounded-lg text-gray-700 dark:bg-gray-900 dark:border-gray-600 dark:text-gray-200";
 
@@ -72,6 +73,14 @@ export default function DeviceFilter({ arch, model, choose }) {
                         </option>
                     ))}
                 </select>
+                <a
+                    href={MODELS_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="self-center text-sm text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                    Which architecture is my NAS?
+                </a>
             </div>
             {hint && <p className="mt-2 text-red-600 dark:text-red-400">{hint}</p>}
         </div>

@@ -1,6 +1,7 @@
 import { Outlet } from "react-router";
-import Nav, { NavLink } from "./nav";
+import Nav, { NavExternal, NavLink } from "./nav";
 import { isLoggedIn } from "../api";
+import { DOCS_URL } from "../links";
 
 function FooterLink({ href, children }) {
     return (
@@ -20,6 +21,7 @@ export default function Layout() {
                 <Nav home="/">
                     <NavLink to="/">Home</NavLink>
                     <NavLink to="/packages">Packages</NavLink>
+                    <NavExternal href={DOCS_URL}>Docs</NavExternal>
                     {isLoggedIn() ? <NavLink to="/admin">Admin</NavLink> : <NavLink to="/login">Login</NavLink>}
                 </Nav>
                 <div>
@@ -32,7 +34,7 @@ export default function Layout() {
                     <p>Designed by Antoine Bertin.</p>
                     <p>
                         Maintained by{" "}
-                        <FooterLink href="https://github.com/SynoCommunity?tab=members">SynoCommunity</FooterLink> with
+                        <FooterLink href="https://github.com/orgs/SynoCommunity/people">SynoCommunity</FooterLink> with
                         the help of{" "}
                         <FooterLink href="https://github.com/SynoCommunity/spksrc/graphs/contributors">
                             contributors
