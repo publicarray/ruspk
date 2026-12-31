@@ -9,14 +9,47 @@ Only postgres is supported at the moment.
 ## Install
 
 ```sh
-cargo install diesel_cli
 # cargo install ruspk
 echo 'DATABASE_URL=postgresql://user:pass@localhost/dbname' > .env
-diesel migration --migration-dir migrations/postgres/ run
+ruspk migrate
 ruspk
 ```
 
-Available Features: `mysql`, `postgres` and `sqlite`
+### Upgrading
+
+Make a backup, then run `ruspk migrate` with the new version:
+
+```sh
+pg_dump -Fc -U ruspk ruspk > ruspk.dump
+ruspk migrate
+# Docker: docker compose run --rm ruspk migrate
+```
+
+It creates a new database or upgrades an existing one, from any version of
+spkrepo or ruspk, to the schema of spkrepo 0.9.7. Either everything is applied or
+nothing. It does the same as spkrepo's `flask db upgrade` and shares its version
+table, so both can use the same database. `diesel migration --migration-dir
+migrations/postgres/ run` works too. PostgreSQL 15 or newer is required.
+
+As in spkrepo, the old `download` table (one row per download) is dropped and
+download statistics start again from zero. `build.size` is emptied too: it held
+the extracted size, and is now the size of the package file.
+
+### Upgrading PostgreSQL (Docker)
+
+`docker-compose.yml` uses PostgreSQL 18 with its data in `db-data-18`. A database
+from the previous PostgreSQL 15 setup (`db-data`) has to be copied over once.
+With the old container still running:
+
+```sh
+docker compose stop ruspk spkrepo
+docker exec ruspk_db pg_dump -U ruspk -Fc ruspk > ruspk.dump
+docker compose up -d db    # replaces the container, db-data stays as it is
+docker exec -i ruspk_db pg_restore -U ruspk -d ruspk --exit-on-error < ruspk.dump
+docker compose run --rm ruspk migrate
+```
+
+Only the `postgres` feature is supported.
 
 ### Quick start
 
@@ -48,14 +81,33 @@ exit
 #psql -U ruspk
 
 echo 'DATABASE_URL=postgresql://ruspk:ruspk@localhost/ruspk' > .env
-cargo install diesel_cli --no-default-features --features postgres
-diesel migration --migration-dir migrations/postgres/ run
+cargo run -- migrate
 cargo install cargo-watch
 cargo watch -x run
 #& cargo run
-yarn --cwd frontend dev
+npm --prefix frontend install
+npm --prefix frontend run dev # http://localhost:3000
 
 ```
+### Web UI
+
+ruspk serves the web UI at `/`, on the same port as the package list for devices.
+Docker images include it. Otherwise build it once (Node.js 22.22 or newer):
+
+```sh
+npm --prefix frontend ci && npm --prefix frontend run build
+```
+
+ruspk looks for it in `UI_PATH`, by default `frontend/dist`. Set `JWT_SECRET` to a
+long random value to keep users logged in when ruspk restarts.
+
+Settings for the build, as environment variables or Docker build arguments:
+
+- `VITE_CDN_URL`: where packages, icons and screenshots are downloaded from, by
+  default `https://packages.synocommunity.com`. Set it to `/nas` to use the files
+  of ruspk itself.
+- `VITE_API_URL`: the URL of ruspk, only needed to host the UI somewhere else.
+
 ### Test the API
 
 ```sh
@@ -145,9 +197,9 @@ paru -Rns postgresql-12-upgrade
 
 ```sh
 systemctl start postgresql
-mkdir -p frontend/dist
 cargo run
-yarn --cwd frontend dev
+npm --prefix frontend install
+npm --prefix frontend run dev # http://localhost:3000
 # rustup override add nightly
 # rustup override unset
 ```
@@ -186,7 +238,7 @@ cargo check
 ```sh
 cargo build --release
 RUST_LOG="warn" target/release/ruspk
-yarn --cwd frontend export -o dist
+npm --prefix frontend ci && npm --prefix frontend run build
 cargo publish
 ```
 

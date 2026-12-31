@@ -1,7 +1,7 @@
 version: '3.1'
 services:
   db:
-    image: docker.io/postgres:15
+    image: docker.io/postgres:18
     container_name: ruspk_db
     restart: always
     shm_size: 256MB
@@ -10,7 +10,8 @@ services:
       POSTGRES_PASSWORD: ruspk
       POSTGRES_DB: ruspk
     volumes:
-      - ./db-data:/var/lib/postgresql/data
+      # one directory per major version, see "Upgrading PostgreSQL" in README.md
+      - ./db-data-18:/var/lib/postgresql
     logging:
       driver: "json-file"
       options:
@@ -41,7 +42,7 @@ services:
     depends_on:
       - db
     environment:
-      SPKREPO_SQLALCHEMY_DATABASE_URI: postgresql://ruspk:ruspk@ruspk_db/ruspk
+      SPKREPO_SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://ruspk:ruspk@ruspk_db/ruspk
     ports:
       - 5001:8000
     logging:

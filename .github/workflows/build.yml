@@ -7,6 +7,20 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - run: npm ci
+    - run: npm run lint
+    - run: npm run build
+
   build:
 
     runs-on: ubuntu-latest
@@ -14,8 +28,6 @@ jobs:
       matrix:
         features:
           - postgres
-          - mysql
-          - sqlite
 
     steps:
     - uses: actions/checkout@v2
@@ -28,10 +40,12 @@ jobs:
 
     - name: Release build
       uses: actions-rs/cargo@v1
-      continue-on-error: true
       with:
         command: build
         args: --release --no-default-features --features ${{ matrix.features }}
+
+    - name: Tests
+      run: cargo test --locked
 
     # - name: Run cargo bloat
     #   uses: orf/cargo-bloat-action@v1

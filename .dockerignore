@@ -1,0 +1,15 @@
+.git
+.env
+target
+**/node_modules
+frontend/dist
+data
+db-data*
+packages
+gnupg
+secret-key
+*.pem
+*.key
+*.dump
+perf.data*
+profile.json
