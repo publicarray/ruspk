@@ -7,9 +7,8 @@ use serde::{Deserialize, Serialize};
 
 lazy_static! {
     #[derive(Copy, Clone, Debug)]
-    pub static ref JWT_SECRET: String = std::env::var("JWT_SECRET")
-        .unwrap_or_else(|_| generate_secret());
-        #[derive(Copy, Clone, Debug)]
+    pub static ref JWT_SECRET: String = secret_or_random(std::env::var("JWT_SECRET").ok());
+    #[derive(Copy, Clone, Debug)]
     pub static ref JWT_EXPIRATION_HOURS: i64 = std::env::var("JWT_EXPIRATION_HOURS")
         .unwrap_or_else(|_| "24".to_string()) // default to 1 day expiration time
         .parse::<i64>().expect("Expected a number in hours");
@@ -25,6 +24,14 @@ pub fn generate_secret() -> String {
         .map(char::from)
         .collect();
     s
+}
+
+/// Anyone could sign tokens with an empty secret, so it counts as missing.
+fn secret_or_random(secret: Option<String>) -> String {
+    secret.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+        warn!("JWT_SECRET is not set: logins and links in mails end when ruspk restarts");
+        generate_secret()
+    })
 }
 
 /// A login. The roles are looked up for each request, so that changes to them
@@ -111,6 +118,15 @@ pub(crate) fn decode_link_token(purpose: Purpose, token: &str) -> Option<LinkCla
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_secret_is_replaced() {
+        assert_eq!(secret_or_random(Some("mine".into())), "mine");
+        for missing in [None, Some("".into()), Some(" ".into())] {
+            assert_eq!(secret_or_random(missing).len(), 128);
+        }
+        assert_ne!(secret_or_random(None), secret_or_random(None));
+    }
 
     #[test]
     fn tokens_only_work_for_their_purpose() {

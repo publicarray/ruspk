@@ -166,28 +166,31 @@ pub async fn reset(info: web::Json<Reset>, data: web::Data<AppData>) -> Result<H
         return Err(ErrorUnprocessableEntity("The passwords do not match."));
     }
     check_password(&info.password)?;
-    let account = web::block(move || {
+    let (account, had_key) = web::block(move || {
         let conn = &mut *data.pool.get()?;
         let account = Account::by_id(conn, link.user_id)?.filter(|a| a.active && a.reset_check() == link.check);
         let Some(account) = account else { return Ok(None) };
-        let changed = account.set_password(conn, &password::hash(&info.password)?)?;
+        let changed = account.set_password(conn, &password::hash(&info.password)?, true)?;
         if changed.is_some() {
             // the link could only be read by the owner of the address
             account.confirm(conn)?;
         }
-        anyhow::Ok(changed)
+        anyhow::Ok(changed.map(|changed| (changed, account.api_key.is_some())))
     })
     .await?
     .map_err(server_error)?
     .ok_or_else(invalid)?;
-    notify_password_change(&account);
-    Ok(message("Your password has been changed."))
+    let key_note = if had_key { KEY_REVOKED } else { "" };
+    notify_password_change(&account, key_note);
+    Ok(message(&format!("Your password has been changed.{key_note}")))
 }
 
-fn notify_password_change(account: &Account) {
+const KEY_REVOKED: &str = " Your API key no longer works, generate a new one in your profile to publish packages.";
+
+fn notify_password_change(account: &Account, key_note: &str) {
     if mail::is_configured() {
         let body = format!(
-            "Hello {}!\n\nYour password has been changed. If this was not you, set a new one here:\n\n{}\n",
+            "Hello {}!\n\nYour password has been changed.{key_note} If this was not you, set a new one here:\n\n{}\n",
             account.username,
             mail::link("login")
         );
@@ -225,14 +228,14 @@ pub async fn change_password(
     let account = web::block(move || {
         let conn = &mut *data.pool.get()?;
         match Account::login(conn, Some(&username), None, &info.password)? {
-            Some(account) => anyhow::Ok(account.set_password(conn, &password::hash(&info.new_password)?)?),
+            Some(account) => anyhow::Ok(account.set_password(conn, &password::hash(&info.new_password)?, false)?),
             None => Ok(None),
         }
     })
     .await?
     .map_err(server_error)?
     .ok_or_else(|| ErrorUnprocessableEntity("The current password is wrong."))?;
-    notify_password_change(&account);
+    notify_password_change(&account, "");
     let session = account.session();
     Ok(HttpResponse::Ok().json(claims::create_jwt(Claims::new(account.username, session))?))
 }

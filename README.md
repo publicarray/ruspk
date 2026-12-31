@@ -139,6 +139,7 @@ Administrators edit users, their roles and the maintainers of packages in the we
 UI. Everyone can change their own password under Profile.
 
 - **Resetting passwords** needs `SMTP_SERVER`, `SMTP_FROM` and `PUBLIC_URL`.
+  A reset also removes the API key, a password change under Profile keeps it.
 - **Registration** also needs a [Turnstile](https://developers.cloudflare.com/turnstile/)
   widget (`TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`) and is closed without one,
   as in spkrepo. New users confirm their address, then an administrator activates

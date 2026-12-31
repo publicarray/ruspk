@@ -200,6 +200,8 @@ try:
 
     # reset
     count = len(mails)
+    sql("""update "user" set api_key='key-' || username where username in ('yy_old', 'yy_none')""")
+    keys = lambda: sql("""select username || ':' || coalesce(api_key, '') from "user" where username in ('yy_old', 'yy_none') order by 1""").split()
     unknown = call("POST", "/newreset", {"email": "nobody@example.com"})
     check("reset: same answer for unknown and inactive", unknown[0] == 200 and call("POST", "/newreset", {"email": "yy_off@example.com"}) == unknown)
     check("reset sends a link", call("POST", "/newreset", {"email": "yy_old@example.com"}) == unknown)
@@ -209,9 +211,12 @@ try:
     reset = lambda password, confirmation=None: call("POST", "/reset", {"token": token, "password": password, "password_confirmation": confirmation or password})
     check("reset refused: short", reset("short")[0] == 422)
     check("reset refused: no match", reset("longenough", "different")[0] == 422)
-    check("reset", reset("longenough")[0] == 200)
+    check("refused resets keep the API key", keys() == ["yy_none:key-yy_none", "yy_old:key-yy_old"], keys())
+    s, b = reset("longenough")
+    check("reset", s == 200 and "API key" in b["message"], (s, b))
+    check("reset removes the API key, only of this user", keys() == ["yy_none:key-yy_none", "yy_old:"], keys())
     mail_link(count + 2, "x")
-    check("owner is told", "changed" in mails[-1]["subject"] and len(mails) == count + 2)
+    check("owner is told", "changed" in mails[-1]["subject"] and "API key" in mails[-1].get_payload(decode=True).decode() and len(mails) == count + 2)
     check("link works once", reset("another-one")[0] == 422 and login("yy_old", "longenough")[0] == 200)
     check("old password and session stop working", login("yy_old")[0] == 401 and call("GET", "/api/profile", token=session)[0] == 401)
     check("reset also confirms the address", sql("""select confirmed_at is not null from "user" where username='yy_old'""") == "t")
@@ -223,6 +228,7 @@ try:
     check("change refused: wrong, same or short", [change(none, *p)[0] for p in (("wrong", "longenough"), ("s3cret", "s3cret"), ("s3cret", "short"))] == [422] * 3)
     s, fresh = change(none, "s3cret", "longenough")
     check("change password", s == 200 and call("GET", "/api/profile", token=fresh)[0] == 200 and login("yy_none", "longenough")[0] == 200, fresh)
+    check("change keeps the API key", keys()[0] == "yy_none:key-yy_none", keys())
     check("other sessions end", call("GET", "/api/profile", token=none)[0] == 401)
 
     # users

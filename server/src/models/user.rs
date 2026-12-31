@@ -172,15 +172,20 @@ impl Account {
     }
 
     /// Set the password and end all sessions. Does nothing and returns `None`
-    /// if the password has been changed since `self` was loaded.
-    pub fn set_password(&self, conn: &mut Connection, hash: &str) -> QueryResult<Option<Self>> {
+    /// if the password has been changed since `self` was loaded. `revoke_api_key`
+    /// is for resets: somebody else may have had access to the account.
+    pub fn set_password(&self, conn: &mut Connection, hash: &str, revoke_api_key: bool) -> QueryResult<Option<Self>> {
         diesel::update(
             user::table
                 .find(self.id)
                 .filter(user::fs_uniquifier.eq(&self.fs_uniquifier))
                 .filter(user::password.eq(&self.password)),
         )
-        .set((user::password.eq(hash), user::fs_uniquifier.eq(random_hex::<16>())))
+        .set((
+            user::password.eq(hash),
+            user::fs_uniquifier.eq(random_hex::<16>()),
+            revoke_api_key.then(|| user::api_key.eq(None::<String>)),
+        ))
         .returning(Self::as_returning())
         .get_result(conn)
         .optional()

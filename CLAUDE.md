@@ -134,7 +134,7 @@ frontend/           # web UI: public pages and admin
 
 **Cache and security headers**: `headers.rs` adds them to every response that has none. Fastly keeps responses by address alone, so everything that is not known to be public gets `no-store, private`; new public routes must be added to `cache_control`. Package lists stay `public` for POST too, which Fastly also keeps. The content security policy forbids inline scripts and styles and other hosts than the CDN and Turnstile, `CONTENT_SECURITY_POLICY` replaces it.
 
-**Accounts**: as in spkrepo, responses never tell whether an account exists, new accounts are inactive until an admin activates them, and registration is closed without Turnstile. Links in mails are signed tokens (`claims::LinkClaims`), because the schema has no place for them; `Account::reset_check` makes them work once. Differences: ruspk refuses to activate unconfirmed accounts instead of refusing their login, and to remove the last active admin.
+**Accounts**: as in spkrepo, responses never tell whether an account exists, new accounts are inactive until an admin activates them, and registration is closed without Turnstile. Links in mails are signed tokens (`claims::LinkClaims`), because the schema has no place for them; `Account::reset_check` makes them work once. A reset also removes the API key, changing the password does not. Differences: ruspk refuses to activate unconfirmed accounts instead of refusing their login, and to remove the last active admin.
 
 **Access**: deleting needs `admin`; managing all packages needs `package_admin`; `developer` is limited to packages the user maintains.
 
