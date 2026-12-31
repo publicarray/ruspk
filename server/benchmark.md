@@ -1,5 +1,32 @@
 # spkrepo vs ruspk Benchmark
 
+December 2026: ruspk `62a4e02` and spkrepo 0.9.7 with SynoCommunity's data (204
+packages, 6,270 builds, 518,557 download statistics). The package list for
+`geminilake` on DSM 7.2 has 169 packages.
+
+||spkrepo|ruspk||
+|-|-|-|-|
+|No cache, 100 clients|110 Req/sec|**500** Req/sec|4.5x|
+|With cache, 100 clients|2,099 Req/sec|**42,064** Req/sec|20x|
+|No cache, 1 client|58 ms|**13 ms**|4.4x|
+|With cache, 1 client|2.6 ms|**0.13 ms**|20x|
+|Memory|1.8 to 2.1 GB|**33 to 71 MB**||
+
+* Medians of 3 rounds of 5 seconds; milliseconds are the median response time.
+* AMD Ryzen 7 7840U (16 threads), PostgreSQL 18, everything on the same laptop,
+  so `wrk` and PostgreSQL compete with the servers for the CPU.
+* spkrepo has 16 gunicorn workers and its default cache, Redis. ruspk has its own
+  cache in memory, which is not shared between several servers.
+* spkrepo's memory is that of its container with all workers, ruspk's that of its process.
+* `Connection: Close` as in the older tests.
+
+Run it with `server/tests/compat/up.sh DUMP && server/tests/compat/bench.sh`.
+
+## Older results
+
+These used older versions, data and hardware, so do not compare them with the
+numbers above.
+
 * same database
 * Not an entirely fair benchmark when it come to caching
   * spkrepo is using disk cache and ruspk is using memory

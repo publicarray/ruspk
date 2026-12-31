@@ -18,6 +18,9 @@ server/tests/compat/up.sh down
 The others can run at the same time, but `e2e.py` changes packages
 that `parity.py`, `pages.py` and `admin.py` compare. `accounts.py` uses its own mail and Turnstile servers.
 
+`bench.sh [SECONDS]` measures requests per second of both, see `server/benchmark.md`.
+It needs `wrk`, and nothing else should run at the same time.
+
 `migrations.sh [DUMP...]` runs on its own and compares `ruspk migrate` with
 spkrepo's migrations, starting from every revision.
 
