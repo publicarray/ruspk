@@ -6,6 +6,7 @@ import { ArchivedBadge, DownloadsBadge } from "../components/badges";
 import Button from "../components/button";
 import DeviceFilter from "../components/device-filter";
 import { PackageIcon } from "../components/image";
+import SearchInput from "../components/search-input";
 
 // the most the server returns at once
 const PAGE_SIZE = 100;
@@ -46,12 +47,13 @@ export default function PackagesPage() {
     const page = Math.max(1, Number(params.get("page")) || 1);
     const search = params.get("q") ?? "";
     const { data, error } = useSWR(
-        `/api/package?${new URLSearchParams({ page, size: PAGE_SIZE, q: search, ...(arch && { arch }) })}`,
+        `/api/package?${new URLSearchParams({ page, size: PAGE_SIZE, q: search.trim(), ...(arch && { arch }) })}`,
         get,
         { keepPreviousData: true, onSuccess: () => rememberArch(arch) },
     );
-    const show = (page, q) => {
-        setParams({ ...(arch && { arch }), ...(q && { q }), ...(page > 1 && { page }) });
+    // while typing, replace the address, so that going back leaves the search
+    const show = (page, q, options) => {
+        setParams({ ...(arch && { arch }), ...(q && { q }), ...(page > 1 && { page }) }, options);
         window.scrollTo(0, 0);
     };
     const active = data?.filter((row) => !row.archived) ?? [];
@@ -62,24 +64,12 @@ export default function PackagesPage() {
             <title>SynoCommunity - Packages</title>
             <h1 className="sr-only">Packages</h1>
             <div className="p-4 flex flex-wrap gap-2">
-                <form
-                    key={search}
-                    role="search"
-                    className="w-full max-w-md"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        show(1, new FormData(event.target).get("q").trim());
-                    }}
-                >
-                    <input
-                        type="search"
-                        name="q"
-                        defaultValue={search}
-                        placeholder="Search packages"
-                        aria-label="Search packages"
-                        className="w-full rounded-lg text-gray-700 dark:bg-gray-900 dark:border-gray-600 dark:text-gray-200"
-                    />
-                </form>
+                <SearchInput
+                    label="Search packages"
+                    value={search}
+                    onSearch={(q) => show(1, q, { replace: search !== "" })}
+                    className="w-full max-w-md dark:text-gray-200"
+                />
                 <DeviceFilter arch={arch} model={model} choose={choose} />
             </div>
             {arch && (

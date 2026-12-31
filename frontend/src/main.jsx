@@ -4,6 +4,7 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import "./index.css";
 import AdminLayout from "./components/layout-admin";
 import Layout from "./components/layout";
+import ScrollToTop from "./components/scroll-to-top";
 import ArchitecturePage from "./pages/admin/architecture";
 import BuildPage from "./pages/admin/build";
 import BuildDetailsPage from "./pages/admin/build-details";
@@ -31,6 +32,7 @@ import ResetPage from "./pages/reset";
 createRoot(document.getElementById("root")).render(
     <StrictMode>
         <BrowserRouter>
+            <ScrollToTop />
             <Routes>
                 <Route element={<Layout />}>
                     <Route index element={<HomePage />} />

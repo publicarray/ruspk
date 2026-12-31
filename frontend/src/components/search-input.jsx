@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * A search field that calls `onSearch` once typing pauses. It has its own text,
+ * A search field that calls `onSearch` once typing pauses, or with Enter. It has its own text,
  * because the address, where `value` comes from, is too slow for fast typing.
  */
 export default function SearchInput({ label, value, onSearch, className = "" }) {
@@ -25,13 +25,17 @@ export default function SearchInput({ label, value, onSearch, className = "" }) 
         }
     }
 
+    function send(next) {
+        clearTimeout(timer.current);
+        if (next === sent) return;
+        setSent(next);
+        search.current(next);
+    }
+
     function change(next) {
         setText(next);
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => {
-            setSent(next);
-            search.current(next);
-        }, 250);
+        timer.current = setTimeout(() => send(next), 250);
     }
 
     return (
@@ -41,6 +45,7 @@ export default function SearchInput({ label, value, onSearch, className = "" }) 
             placeholder={label}
             value={text}
             onChange={(e) => change(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && send(text)}
             className={`shadow-sm border rounded-sm py-2 px-3 dark:bg-gray-900 dark:border-gray-600 ${className}`}
         />
     );
