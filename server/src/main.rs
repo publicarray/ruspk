@@ -1,6 +1,6 @@
 #[macro_use]
 extern crate log;
-use actix_web::dev::fn_service;
+use actix_web::dev::{Service as _, fn_service};
 use actix_web::http::KeepAlive;
 use actix_web::web::Data;
 use anyhow::Context;
@@ -40,6 +40,7 @@ pub mod catalog;
 pub mod cdn;
 pub mod cli;
 pub mod filestorage;
+pub mod headers;
 pub mod ingest;
 pub mod kernel;
 pub mod mail;
@@ -240,6 +241,14 @@ async fn main() -> std::io::Result<()> {
             .wrap(cors)
             // set up DB pool to be used with web::Data<Pool> extractor
             .app_data(data.clone())
+            .wrap_fn(|req, service| {
+                let response = service.call(req);
+                async {
+                    let mut response = response.await?;
+                    headers::add(&mut response);
+                    Ok(response)
+                }
+            })
             .wrap(middleware::Logger::default())
             // devices poll "/nas", or "/" when the repository has its own hostname
             .service(

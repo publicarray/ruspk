@@ -81,6 +81,7 @@ server/             # Rust actix-web backend
     main.rs         # server setup, AppData, lazy_static env vars, TLS, route registration
     catalog.rs      # GET|POST /nas: package list for devices, one SQL query per response
     cache.rs        # in-memory response cache (TTL, size limit, cleared on changes)
+    headers.rs      # Cache-Control, content security policy and other headers of every response
     kernel.rs       # pure rules shared with spkrepo: versions, firmware, filenames, conflicts
     spk.rs          # parse, sign and unsign .spk archives
     upload.rs       # POST /api/packages: publish a build with an API key
@@ -130,6 +131,8 @@ frontend/           # web UI: public pages and admin
 **Auth flow**: `POST /login` → password check → JWT with the username and `Account::session` → subsequent requests carry `Authorization: Bearer <token>` → `actix-web-httpauth` validator (`auth::validator`) loads the user, checks that they are active and the password has not changed, and attaches the current roles (`ROLE_ADMIN` etc.) → `actix-web-grants` guards admin routes under `/api/`.
 
 **Package list cache**: `cache.rs` keeps gzipped responses for `CACHE_TTL` seconds (default 1800, 0 disables), at most `CACHE_SIZE_MB` (default 256); the oldest go first. Call `data.cache.clear()` after changing packages, versions or builds.
+
+**Cache and security headers**: `headers.rs` adds them to every response that has none. Fastly keeps responses by address alone, so everything that is not known to be public gets `no-store, private`; new public routes must be added to `cache_control`. Package lists stay `public` for POST too, which Fastly also keeps. The content security policy forbids inline scripts and styles and other hosts than the CDN and Turnstile, `CONTENT_SECURITY_POLICY` replaces it.
 
 **Accounts**: as in spkrepo, responses never tell whether an account exists, new accounts are inactive until an admin activates them, and registration is closed without Turnstile. Links in mails are signed tokens (`claims::LinkClaims`), because the schema has no place for them; `Account::reset_check` makes them work once. Differences: ruspk refuses to activate unconfirmed accounts instead of refusing their login, and to remove the last active admin.
 

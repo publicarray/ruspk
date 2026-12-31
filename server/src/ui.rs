@@ -1,8 +1,9 @@
 //! Serves the web UI, a single-page application built by Vite.
 
+use crate::headers::ui_policy;
 use actix_files::NamedFile;
 use actix_web::dev::{ServiceRequest, ServiceResponse};
-use actix_web::http::header::{ACCEPT, CACHE_CONTROL, HeaderValue};
+use actix_web::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_SECURITY_POLICY, HeaderValue};
 use actix_web::http::{Method, StatusCode};
 use actix_web::{Error, HttpRequest, HttpResponse};
 use lazy_static::lazy_static;
@@ -37,9 +38,9 @@ fn asset(path: &str) -> Option<PathBuf> {
 /// The start page, for requests that match `is_home`
 pub async fn home(req: HttpRequest) -> Result<HttpResponse, Error> {
     let mut response = NamedFile::open_async(index()).await?.into_response(&req);
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert(CONTENT_SECURITY_POLICY, ui_policy());
     Ok(response)
 }
 
@@ -77,8 +78,8 @@ pub async fn serve(req: ServiceRequest) -> Result<ServiceResponse, Error> {
     if status == StatusCode::NOT_FOUND {
         *response.status_mut() = status;
     }
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static(cache));
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static(cache));
+    headers.insert(CONTENT_SECURITY_POLICY, ui_policy());
     Ok(ServiceResponse::new(req, response))
 }
