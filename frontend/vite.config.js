@@ -1,0 +1,17 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig, loadEnv } from "vite";
+
+export default defineConfig(({ mode }) => {
+    // the ruspk server that `npm run dev` forwards API calls to
+    const target = loadEnv(mode, process.cwd(), "").RUSPK_URL || "http://127.0.0.1:8080";
+    // these paths are pages for GET and API calls for POST
+    const postOnly = { target, bypass: (req) => (req.method === "POST" ? undefined : "/index.html") };
+    return {
+        plugins: [react(), tailwindcss()],
+        server: {
+            port: 3000,
+            proxy: { "/api": target, "/newreset": target, "/login": postOnly, "/reset": postOnly },
+        },
+    };
+});

@@ -1,9 +1,0 @@
-{
-  "extends": ["next", "prettier"],
-  "root": true,
-  "settings": {
-    "next": {
-      "rootDir": "."
-    }
-  }
-}

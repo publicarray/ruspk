@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/forms";
+
+/* dark mode follows the class set by index.html and theme.js */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+    *,
+    ::before,
+    ::after {
+        border-color: var(--color-gray-200);
+    }
+
+    button:not(:disabled) {
+        cursor: pointer;
+    }
+}
