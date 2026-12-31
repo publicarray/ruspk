@@ -5,9 +5,12 @@ import { fileUrl, get } from "../api";
 import { useArch } from "../arch";
 import { ArchivedBadge, DownloadsBadge } from "../components/badges";
 import Changelog from "../components/changelog";
+import DeviceFilter from "../components/device-filter";
 import { PackageIcon } from "../components/image";
 import { formatDate } from "../format";
 import NotFoundPage from "./not-found";
+
+const FEW_DOWNLOADS = 6;
 
 /** Group builds by system: "DSM 7.x", "SRM 1.x", ... */
 function bySystem(builds) {
@@ -20,12 +23,18 @@ function bySystem(builds) {
     return Object.entries(groups);
 }
 
-/** Versions with builds for an architecture, and only those builds */
+/** Versions with builds for an architecture, and only those builds. One file often is for many architectures. */
 function forArch(versions, arch) {
     if (!arch) return versions;
-    const runs = (build) => build.architectures.some((code) => code === arch || code === "noarch");
+    const limit = (build) => ({
+        ...build,
+        architectures: build.architectures.filter((code) => code === arch || code === "noarch"),
+    });
     return versions
-        .map((version) => ({ ...version, builds: version.builds.filter(runs) }))
+        .map((version) => ({
+            ...version,
+            builds: version.builds.map(limit).filter((build) => build.architectures.length),
+        }))
         .filter((version) => version.builds.length);
 }
 
@@ -60,6 +69,30 @@ function Build({ build }) {
             {range} {arch}
         </a>
     ));
+}
+
+/** Without a device there can be dozens of downloads, so they are folded away. */
+function Downloads({ builds, limited }) {
+    const list = bySystem(builds).map(([system, builds]) => (
+        <div key={system}>
+            <p>{system}:</p>
+            <p className="flex flex-wrap">
+                {builds.map((build) => (
+                    <Build key={build.id} build={build} />
+                ))}
+            </p>
+        </div>
+    ));
+    const count = builds.reduce((sum, build) => sum + build.architectures.length, 0);
+    if (limited || count <= FEW_DOWNLOADS) return list;
+    return (
+        <details>
+            <summary className="cursor-pointer text-blue-600 dark:text-blue-400">
+                Show the downloads for all architectures ({count})
+            </summary>
+            {list}
+        </details>
+    );
 }
 
 export default function PackagePage() {
@@ -102,19 +135,23 @@ export default function PackagePage() {
                     ))}
                 </div>
             )}
-            {arch && (
-                <p className="my-4">
-                    {versions.length ? "Showing builds for " : "There are no builds for "}
-                    <strong>{model ? `${model} (${arch})` : arch}</strong>.{" "}
-                    <button
-                        type="button"
-                        className="text-blue-600 dark:text-blue-400 hover:underline"
-                        onClick={() => choose("")}
-                    >
-                        Show all
-                    </button>
-                </p>
-            )}
+            <section className="my-4 p-4 rounded-lg bg-gray-100 dark:bg-gray-900">
+                <h2 className="font-bold text-xl mb-2">Which NAS do you have?</h2>
+                <DeviceFilter arch={arch} model={model} choose={choose} />
+                {arch && (
+                    <p className="mt-2">
+                        {versions.length ? "Showing downloads for " : "There are no downloads for "}
+                        <strong>{model ? `${model} (${arch})` : arch}</strong>.{" "}
+                        <button
+                            type="button"
+                            className="text-blue-600 dark:text-blue-400 hover:underline"
+                            onClick={() => choose("")}
+                        >
+                            Show all
+                        </button>
+                    </p>
+                )}
+            </section>
             {versions.map((version) => (
                 <section key={version.id} className="border-t dark:border-gray-600 py-2">
                     <h2 className="font-bold text-xl">
@@ -130,16 +167,7 @@ export default function PackagePage() {
                     <h3 className="font-bold text-xl">Date</h3>
                     <p className="mb-2">{formatDate(version.insert_date)}</p>
                     <h3 className="font-bold text-xl">Downloads</h3>
-                    {bySystem(version.builds).map(([system, builds]) => (
-                        <div key={system}>
-                            <p>{system}:</p>
-                            <p className="flex flex-wrap">
-                                {builds.map((build) => (
-                                    <Build key={build.id} build={build} />
-                                ))}
-                            </p>
-                        </div>
-                    ))}
+                    <Downloads builds={version.builds} limited={arch !== ""} />
                 </section>
             ))}
         </main>

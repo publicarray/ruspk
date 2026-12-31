@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import ThemeChanger from "./theme-changer";
 
 const NAV_LINK =
-    "leading-loose md:h-12 px-4 xl:px-3 py-2 rounded-lg transition-all hover:bg-gray-200 dark:hover:bg-gray-700";
+    "leading-loose md:h-12 px-2 sm:px-4 xl:px-3 py-2 rounded-lg transition-all hover:bg-gray-200 dark:hover:bg-gray-700";
 
 export function NavLink({ to, children }) {
     return (
