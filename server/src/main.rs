@@ -95,6 +95,9 @@ lazy_static! {
     pub static ref CACHE_TTL: String = std::env::var("CACHE_TTL").unwrap_or_else(|_| "1800".to_string());
 
     #[derive(Copy, Clone, Debug)]
+    pub static ref CACHE_SIZE_MB: String = std::env::var("CACHE_SIZE_MB").unwrap_or_else(|_| "256".to_string());
+
+    #[derive(Copy, Clone, Debug)]
     pub static ref STORAGE_TYPE: String = std::env::var("STORAGE_TYPE").unwrap_or_else(|_| "filesystem".to_string());
 
     #[derive(Copy, Clone, Debug)]
@@ -213,7 +216,10 @@ async fn main() -> std::io::Result<()> {
 
     let data = Data::new(AppData {
         pool,
-        cache: cache::Cache::new(Duration::from_secs(utils::str_to_u64(&CACHE_TTL))),
+        cache: cache::Cache::new(
+            Duration::from_secs(utils::str_to_u64(&CACHE_TTL)),
+            (utils::str_to_u64(&CACHE_SIZE_MB) as usize).saturating_mul(1024 * 1024),
+        ),
         keyring: pgp_key,
         limiter: ratelimit::RateLimiter::default(),
     });

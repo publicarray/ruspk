@@ -26,25 +26,27 @@ pub async fn get_all(
 
     let key = format!("packages|{limit}|{offset}|{arch:?}|{q}");
     if let Some(body) = data.cache.get(&key) {
-        return Ok(HttpResponse::Ok().content_type("application/json").body(body));
+        return Ok(body.respond(&req));
     }
-    let shared = data.clone();
-    let generation = data.cache.generation();
-    let packages = web::block(move || {
-        let conn = &mut *shared.pool.get()?;
+    let body = web::block(move || {
+        let generation = data.cache.generation();
+        let conn = &mut *data.pool.get()?;
         if let Some(arch) = &arch
             && !DbArchitecture::codes(conn)?.contains(arch)
         {
             return Ok(None);
         }
-        anyhow::Ok(Some(DbPackage::find_all(conn, limit, offset, q, arch.as_deref())?))
+        let packages = DbPackage::find_all(conn, limit, offset, q, arch.as_deref())?;
+        anyhow::Ok(Some(data.cache.insert(
+            generation,
+            key,
+            serde_json::to_vec(&packages)?,
+        )?))
     })
     .await?
     .map_err(server_error)?
     .ok_or_else(|| error::ErrorNotFound("unknown architecture"))?;
-    let body = web::Bytes::from(serde_json::to_vec(&packages)?);
-    data.cache.insert(generation, key, body.clone());
-    Ok(HttpResponse::Ok().content_type("application/json").body(body))
+    Ok(body.respond(&req))
 }
 
 /// A package with its screenshots, versions and builds

@@ -1,26 +1,49 @@
 # spkrepo vs ruspk Benchmark
 
-December 2026: ruspk `62a4e02` and spkrepo 0.9.7 with SynoCommunity's data (204
-packages, 6,270 builds, 518,557 download statistics). The package list for
-`geminilake` on DSM 7.2 has 169 packages.
+December 2026: ruspk and spkrepo 0.9.7 with SynoCommunity's data (204 packages,
+6,270 builds, 518,557 download statistics), on a laptop with an AMD Ryzen 7 7840U
+(16 threads) and PostgreSQL 18. `wrk`, the servers and PostgreSQL share the CPU.
+
+* spkrepo has 16 gunicorn workers and its default cache, Redis. With fewer workers
+  it needs far less memory than shown here.
+* ruspk has its own cache in memory, which is not shared between several servers.
+* `Connection: Close` as in the older tests.
+
+### Realistic mix of devices
+
+100 clients ask for 4,404 different lists: 436 combinations of architecture and DSM
+version, as often as in the download statistics of the last 90 days. Languages are
+not in the statistics, so half of the requests are assumed to be English and the
+rest a mix. The caches start empty.
+
+|Req/sec|0 to 10 s|10 to 20 s|20 to 30 s|Median response at the end|Memory|
+|-|-|-|-|-|-|
+|spkrepo, Redis cache|538|1,069|1,431|66 ms|2.1 GB, Redis 312 MB|
+|ruspk|9,099|16,416|18,019|4.2 ms|288 MB|
+|ruspk, clients accept gzip|18,435|69,740|81,712|0.5 ms|279 MB|
+|ruspk before (`62a4e02`)|1,911|1,843|1,830|82 ms|234 MB|
+
+One round, except for the last row (means of 2). ruspk used to keep at most 128 MB
+of uncompressed lists and forgot all of them when it was full. Now it compresses
+them, removes only the oldest, and keeps 256 MB (`CACHE_SIZE_MB`).
+
+Run it with `server/tests/compat/bench.sh mix` after `up.sh DUMP`.
+
+### One list
+
+Every request asks for the list for `geminilake` on DSM 7.2, with 169 packages.
 
 ||spkrepo|ruspk||
 |-|-|-|-|
-|No cache, 100 clients|110 Req/sec|**500** Req/sec|4.5x|
-|With cache, 100 clients|2,099 Req/sec|**42,064** Req/sec|20x|
-|No cache, 1 client|58 ms|**13 ms**|4.4x|
-|With cache, 1 client|2.6 ms|**0.13 ms**|20x|
-|Memory|1.8 to 2.1 GB|**33 to 71 MB**||
+|No cache, 100 clients|106 Req/sec|**466** Req/sec|4.4x|
+|With cache, 100 clients|2,053 Req/sec|**18,633** Req/sec|9x|
+|No cache, 1 client|60 ms|**13 ms**|4.4x|
+|With cache, 1 client|2.6 ms|**0.39 ms**|6.7x|
 
-* Medians of 3 rounds of 5 seconds; milliseconds are the median response time.
-* AMD Ryzen 7 7840U (16 threads), PostgreSQL 18, everything on the same laptop,
-  so `wrk` and PostgreSQL compete with the servers for the CPU.
-* spkrepo has 16 gunicorn workers and its default cache, Redis. ruspk has its own
-  cache in memory, which is not shared between several servers.
-* spkrepo's memory is that of its container with all workers, ruspk's that of its process.
-* `Connection: Close` as in the older tests.
+Clients here do not accept gzip, so ruspk decompresses the list for each of them.
+Before the cache was compressed it reached 42,064 Req/sec and 0.13 ms.
 
-Run it with `server/tests/compat/up.sh DUMP && server/tests/compat/bench.sh`.
+Run it with `server/tests/compat/bench.sh`.
 
 ## Older results
 

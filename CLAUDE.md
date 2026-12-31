@@ -129,7 +129,7 @@ frontend/           # web UI: public pages and admin
 
 **Auth flow**: `POST /login` → password check → JWT with the username and `Account::session` → subsequent requests carry `Authorization: Bearer <token>` → `actix-web-httpauth` validator (`auth::validator`) loads the user, checks that they are active and the password has not changed, and attaches the current roles (`ROLE_ADMIN` etc.) → `actix-web-grants` guards admin routes under `/api/`.
 
-**Package list cache**: `cache.rs` keeps serialized responses for `CACHE_TTL` seconds (default 1800, 0 disables). Call `data.cache.clear()` after changing packages, versions or builds.
+**Package list cache**: `cache.rs` keeps gzipped responses for `CACHE_TTL` seconds (default 1800, 0 disables), at most `CACHE_SIZE_MB` (default 256); the oldest go first. Call `data.cache.clear()` after changing packages, versions or builds.
 
 **Accounts**: as in spkrepo, responses never tell whether an account exists, new accounts are inactive until an admin activates them, and registration is closed without Turnstile. Links in mails are signed tokens (`claims::LinkClaims`), because the schema has no place for them; `Account::reset_check` makes them work once. Differences: ruspk refuses to activate unconfirmed accounts instead of refusing their login, and to remove the last active admin.
 

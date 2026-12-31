@@ -354,15 +354,16 @@ pub async fn catalog(req: HttpRequest, body: web::Bytes, data: web::Data<AppData
             let generation = data.cache.generation();
             let result = web::block(move || {
                 let mut conn = shared.pool.get()?;
-                load(&mut conn, &query, shared.keyring.as_deref())
+                let body = load(&mut conn, &query, shared.keyring.as_deref())?;
+                drop(conn);
+                anyhow::Ok(
+                    body.map(|body| shared.cache.insert(generation, key, body))
+                        .transpose()?,
+                )
             })
             .await?;
             match result {
-                Ok(Some(body)) => {
-                    let body = web::Bytes::from(body);
-                    data.cache.insert(generation, key, body.clone());
-                    body
-                }
+                Ok(Some(body)) => body,
                 Ok(None) => return Ok(HttpResponse::UnprocessableEntity().finish()),
                 Err(e) => {
                     error!("catalog: {e:?}");
@@ -371,7 +372,7 @@ pub async fn catalog(req: HttpRequest, body: web::Bytes, data: web::Data<AppData
             }
         }
     };
-    Ok(HttpResponse::Ok().content_type("application/json").body(body))
+    Ok(body.respond(&req))
 }
 
 #[cfg(test)]
