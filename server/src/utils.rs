@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::fs::File;
-use std::io::prelude::*;
 use std::io::BufReader;
+use std::io::prelude::*;
 
 use crate::DbId;
 #[derive(Deserialize)]
@@ -68,38 +68,12 @@ pub fn handle_query_parameters(query_str: &str) -> (i64, i64, String) {
     (limit, (offset - 1) * limit, query)
 }
 
-
-use crate::models;
-use crate::AppData;
-use actix_web::{error, error::Error, http::header::Header, web, HttpRequest};
-use actix_web_httpauth::headers::authorization::Authorization;
-use actix_web_httpauth::headers::authorization::Basic;
-use models::User;
-pub fn validate_api_key(req: &HttpRequest) -> Result<(), Error> {
-    let auth = Authorization::<Basic>::parse(req)?;
-    let credentials = auth.into_scheme();
-    let api_key = credentials.user_id();
-
-    let app_data = req.app_data::<web::Data<AppData>>().unwrap();
-    let mut conn = app_data.pool.get().expect("couldn't get db connection from pool");
-    let user = User::validate_api_key(&mut conn, api_key.to_string())
-        .map_err(|_| error::ErrorUnauthorized("\
-        {
-            \"message\": \"The server could not verify that you are authorized to access the URL requested. You either supplied the wrong credentials (e.g. a bad password), or your browser doesn't understand how to supply the credentials required.\"
-        }
-    "))?;
-
-    debug!("{:?}", user);
-    Ok(())
-}
-
 use rustls::{ClientConfig, OwnedTrustAnchor, RootCertStore};
 /// Create simple rustls client config from root certificates.
 pub fn rustls_client_config() -> ClientConfig {
     let mut root_store = RootCertStore::empty();
     root_store.add_server_trust_anchors(
         webpki_roots::TLS_SERVER_ROOTS
-            
             .iter()
             .map(|ta| OwnedTrustAnchor::from_subject_spki_name_constraints(ta.subject, ta.spki, ta.name_constraints)),
     );
@@ -110,16 +84,15 @@ pub fn rustls_client_config() -> ClientConfig {
         .with_no_client_auth()
 }
 
+use crate::SMTP_FROM;
+use crate::SMTP_PASSWORD;
+use crate::SMTP_SERVER;
+use crate::SMTP_USERNAME;
 use lettre::message::header::ContentType;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
-use crate::SMTP_SERVER;
-use crate::SMTP_USERNAME;
-use crate::SMTP_PASSWORD;
-use crate::SMTP_FROM;
 
 pub fn send_email(message: String, subject: &str, to: &str) {
-
     let email = Message::builder()
         .from((*SMTP_FROM).parse().unwrap())
         .to(to.parse().unwrap())
@@ -132,10 +105,7 @@ pub fn send_email(message: String, subject: &str, to: &str) {
 
     // Open a remote connection to SMTP server
     //let mailer = SmtpTransport::starttls_relay("")
-    let mailer = SmtpTransport::relay(&SMTP_SERVER)
-        .unwrap()
-        .credentials(creds)
-        .build();
+    let mailer = SmtpTransport::relay(&SMTP_SERVER).unwrap().credentials(creds).build();
 
     // Send the email
     match mailer.send(&email) {

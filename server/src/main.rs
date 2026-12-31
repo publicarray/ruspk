@@ -1,5 +1,6 @@
 #[macro_use]
 extern crate log;
+use actix_web::dev::fn_service;
 use actix_web::http::KeepAlive;
 use actix_web::web::Data;
 use anyhow::Context;
@@ -18,7 +19,7 @@ extern crate regex;
 extern crate sequoia_openpgp as openpgp;
 use actix_cors::Cors;
 use actix_files as fs;
-use actix_web::{middleware, web, App, HttpServer};
+use actix_web::{App, HttpServer, guard, middleware, web};
 use actix_web_httpauth::middleware::HttpAuthentication;
 use openpgp::Cert;
 use openpgp::{parse::Parse, serialize::SerializeInto};
@@ -27,20 +28,24 @@ use rustls_pemfile::{certs, ec_private_keys, pkcs8_private_keys, rsa_private_key
 mod claims;
 
 use diesel::r2d2::{self, ConnectionManager};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
-
-use evmap_derive::ShallowCopy;
+use std::time::Duration;
 
 use crate::api::*;
 
-pub mod filestorage;
-pub mod utils;
-
 pub mod api;
+pub mod builds;
+pub mod cache;
+pub mod catalog;
+pub mod filestorage;
+pub mod ingest;
+pub mod kernel;
+pub mod migrate;
 pub mod models;
-pub mod routes;
-pub mod synopackagelist;
+pub mod password;
+pub mod spk;
+pub mod ui;
+pub mod upload;
+pub mod utils;
 
 #[cfg(feature = "sqlite")]
 #[path = "schemas/sqlite/schema.rs"]
@@ -66,13 +71,6 @@ type DbId = u64; //Unsigned<Bigint>
 #[cfg(feature = "postgres")]
 type DbId = i32; //Int4
 
-#[cfg(feature = "sqlite")]
-type Db64 = i64;
-#[cfg(feature = "mysql")]
-type Db64 = u64;
-#[cfg(feature = "postgres")]
-type Db64 = i64; //BigInt
-
 //mysql(Integer),postgres(Int4),sqlite(Integer) = i32
 #[cfg(feature = "sqlite")]
 type Dbu32 = i32;
@@ -80,13 +78,6 @@ type Dbu32 = i32;
 type Dbu32 = u32;
 #[cfg(feature = "postgres")]
 type Dbu32 = i32; //Int4
-
-#[cfg(feature = "sqlite")]
-type Db8 = i8;
-#[cfg(feature = "mysql")]
-type Db8 = u8;
-#[cfg(feature = "postgres")]
-type Db8 = i8;
 
 type DbPool = r2d2::Pool<ConnectionManager<Connection>>;
 type DbConn = diesel::r2d2::PooledConnection<diesel::r2d2::ConnectionManager<Connection>>;
@@ -96,7 +87,7 @@ lazy_static! {
     pub static ref URL: String = std::env::var("URL").unwrap_or_else(|_| "https://packages.synocommunity.com".to_string()).trim_end_matches('/').to_string();
 
     #[derive(Copy, Clone, Debug)]
-    pub static ref CACHE_TTL: String = std::env::var("CACHE_TTL").unwrap_or_else(|_| "600".to_string());
+    pub static ref CACHE_TTL: String = std::env::var("CACHE_TTL").unwrap_or_else(|_| "1800".to_string());
 
     #[derive(Copy, Clone, Debug)]
     pub static ref STORAGE_TYPE: String = std::env::var("STORAGE_TYPE").unwrap_or_else(|_| "filesystem".to_string());
@@ -138,21 +129,12 @@ lazy_static! {
     pub static ref PGP_KEY_PATH: String = std::env::var("PGP_KEY_PATH").unwrap_or_else(|_| "pgpkey.pem".to_string());
 
     #[derive(Copy, Clone, Debug)]
-    pub static ref GNUPG_TIMESTAMP_URL: String = std::env::var("GNUPG_TIMESTAMP_URL").unwrap_or_else(|_| "http://timestamp.synology.com/timestamp.php".to_string());
+    pub static ref GNUPG_TIMESTAMP_URL: String = std::env::var("GNUPG_TIMESTAMP_URL").unwrap_or_else(|_| "https://timestamp.synology.com/timestamp.php".to_string());
 }
-
-// Cache Type
-#[derive(Clone, Debug, Hash, PartialEq, ShallowCopy)]
-pub struct CacheValue {
-    http_response: Arc<String>,
-    insert_time: Arc<Instant>,
-}
-impl Eq for CacheValue {}
 
 pub struct AppData {
     pool: DbPool,
-    cache_r: evmap::ReadHandle<String, CacheValue>,
-    cache_w: Arc<Mutex<evmap::WriteHandle<String, CacheValue>>>,
+    cache: cache::Cache,
     keyring: Option<String>,
 }
 
@@ -170,10 +152,36 @@ async fn main() -> std::io::Result<()> {
     let listen_port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let tls_key = std::env::var("TLS_KEY").unwrap_or_else(|_| "server/key.pem".to_string());
     let tls_cert = std::env::var("TLS_CERT").unwrap_or_else(|_| "server/cert.pem".to_string());
+
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        None => {}
+        Some("ingest-logs") => {
+            use diesel::Connection as _;
+            let mut conn = Connection::establish(&db_url).map_err(std::io::Error::other)?;
+            return ingest::run(&mut conn, args.next())
+                .await
+                .map_err(|e| std::io::Error::other(format!("{e:#}")));
+        }
+        Some("migrate") => {
+            use diesel::Connection as _;
+            let mut conn = Connection::establish(&db_url).map_err(std::io::Error::other)?;
+            return migrate::run(&mut conn).map_err(|e| std::io::Error::other(format!("{e:#}")));
+        }
+        Some(other) => {
+            eprintln!("Unknown command: {other}\nUsage: ruspk [migrate | ingest-logs [DIRECTORY]]");
+            std::process::exit(2);
+        }
+    }
+
     let manager = ConnectionManager::<Connection>::new(db_url);
     let pool = r2d2::Pool::builder()
         .build(manager)
         .expect("Failed to create database connection pool.");
+    match pool.get() {
+        Ok(mut conn) => migrate::check(&mut conn),
+        Err(e) => error!("Could not check the database revision: {e}"),
+    }
     let mut tls_config: Option<rustls::ServerConfig> = None;
     if std::path::Path::new(&tls_key).exists() {
         tls_config = Some(load_rustls_config(&tls_key, &tls_cert));
@@ -196,11 +204,17 @@ async fn main() -> std::io::Result<()> {
         //tsk = Some(temp_tsk);
         pgp_key = Some(temp_key);
     } else {
-        info!("No signing key file found at '{}'. SPK Signing is disabled!", &*PGP_KEY_PATH);
+        info!(
+            "No signing key file found at '{}'. SPK Signing is disabled!",
+            &*PGP_KEY_PATH
+        );
     }
 
-    let (cache_r, raw_cache_w) = evmap::new();
-    let cache_w = Arc::new(Mutex::new(raw_cache_w));
+    let data = Data::new(AppData {
+        pool,
+        cache: cache::Cache::new(Duration::from_secs(utils::str_to_u64(&CACHE_TTL))),
+        keyring: pgp_key,
+    });
     // Start HTTP server
     let server = HttpServer::new(move || {
         let cors = Cors::default()
@@ -217,20 +231,28 @@ async fn main() -> std::io::Result<()> {
             // .wrap(middleware::DefaultHeaders::new().header("X-Version", "0.2"))
             .wrap(cors)
             // set up DB pool to be used with web::Data<Pool> extractor
-            .app_data(Data::new(AppData {
-                pool: pool.clone(),
-                cache_r: cache_r.clone(),
-                cache_w: cache_w.clone(),
-                keyring: pgp_key.clone(),
-            }))
+            .app_data(data.clone())
             .wrap(middleware::Logger::default())
-            //.service(web::resource("/hello").route(web::get().to(routes::index)))
-            //.service(web::resource("/hello/{name}").route(web::get().to(routes::index)))
-            .service(web::resource("/nas").route(web::get().to(routes::syno)))
-            .service(web::resource("/nas").route(web::post().to(routes::syno)))
-            .service(web::resource("/nas/download/{architecture_id}/{firmware_build}/{build_id}").route(web::get().to(routes::download)))
-            //.service(web::resource("/package").route(web::get().to(routes::list_packages)))
-            //.service(web::resource("/package/{id}").route(web::get().to(routes::get_package_version)))
+            // devices poll "/nas", or "/" when the repository has its own hostname
+            .service(
+                web::resource("/")
+                    .guard(guard::fn_guard(|ctx| {
+                        ui::is_home(&ctx.head().method, ctx.head().uri.query().unwrap_or_default())
+                    }))
+                    .route(web::route().to(ui::home)),
+            )
+            .service(
+                web::resource(["/nas", "/"])
+                    .route(web::get().to(catalog::catalog))
+                    .route(web::post().to(catalog::catalog)),
+            )
+            // publishing with spksrc, authenticated with an API key
+            .service(
+                web::resource(["/api/packages", "/packages"])
+                    .guard(guard::Post())
+                    .app_data(web::PayloadConfig::new(upload::MAX_UPLOAD))
+                    .route(web::post().to(upload::post)),
+            )
             .service(auth::login)
             .service(auth::new_reset)
             //.service(auth::reset)
@@ -240,17 +262,17 @@ async fn main() -> std::io::Result<()> {
             .service(package::get)
             .service(version::get_all)
             .service(build::get_all)
-            // spksrc POST new build/package api_key endpoint
-            .service(build::post)
             // admin api
             .service(
                 web::scope("/api")
                     .wrap(auth)
                     .service(auth::profile)
+                    .service(auth::generate_api_key)
                     .service(user::get_all)
                     .service(user::delete)
                     .service(build::delete)
                     .service(build::active)
+                    .service(build::run_action)
                     .service(build::delete_id)
                     .service(architecture::post)
                     .service(architecture::delete)
@@ -260,31 +282,30 @@ async fn main() -> std::io::Result<()> {
                     .service(version::delete)
                     .service(version::delete_id)
                     .service(screenshot::get_all)
-                    // .service(screenshot::post)
+                    .service(
+                        web::resource("/screenshot")
+                            .guard(guard::Post())
+                            .app_data(web::PayloadConfig::new(screenshot::MAX_SIZE))
+                            .route(web::post().to(screenshot::post)),
+                    )
                     .service(screenshot::delete)
                     .service(screenshot::delete_id)
                     .service(package::post)
                     .service(package::delete)
                     .service(package::delete_id),
             )
-            .service(fs::Files::new("/", &*STORAGE_PATH))
-        // .service(
-        //     web::scope("/admin").service(
-        //         fs::Files::new("/", "frontend/dist/admin")
-        //             .index_file("index.html")
-        //             .prefer_utf8(true),
-        //     ),
-        // )
-        // .service(
-        //     fs::Files::new("/", "frontend/dist")
-        //         .index_file("index.html")
-        //         .prefer_utf8(true),
-        // )
+            .service(fs::Files::new("/nas", &*STORAGE_PATH))
+            // packages, or else the web UI
+            .service(fs::Files::new("/", &*STORAGE_PATH).default_handler(fn_service(ui::serve)))
     });
 
     if let Some(tls_config) = tls_config {
         info!("TLS=Enabled");
-        server.bind_rustls(&bind, tls_config)?.keep_alive(KeepAlive::Os).run().await
+        server
+            .bind_rustls(&bind, tls_config)?
+            .keep_alive(KeepAlive::Os)
+            .run()
+            .await
     } else {
         server.bind(&bind)?.keep_alive(KeepAlive::Os).run().await
     }

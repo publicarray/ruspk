@@ -1,7 +1,8 @@
+use crate::AppData;
+use crate::api::insert_error;
 use crate::models::*;
 use crate::utils;
-use crate::AppData;
-use actix_web::{delete, error, get, post, web, Error, HttpRequest, HttpResponse};
+use actix_web::{Error, HttpRequest, HttpResponse, delete, error, get, post, web};
 use actix_web_grants::proc_macro::has_any_role;
 use anyhow::Result;
 
@@ -38,10 +39,7 @@ pub async fn post(architecture: web::Json<NewArchitecture>, data: web::Data<AppD
             debug!("{}", e);
             error::ErrorInternalServerError(e)
         })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
+        .map_err(insert_error)?;
     Ok(HttpResponse::Ok().json(response))
 }
 

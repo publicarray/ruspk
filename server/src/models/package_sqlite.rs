@@ -1,7 +1,7 @@
+use crate::Connection;
 use crate::models::DbArchitecture;
 use crate::models::DbLanguage;
 use crate::schema::*;
-use crate::Connection;
 use anyhow::{Context, Result};
 use chrono::NaiveDateTime;
 use diesel::prelude::*;

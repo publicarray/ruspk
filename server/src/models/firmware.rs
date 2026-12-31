@@ -1,4 +1,4 @@
-use crate::{schema::*, utils, Connection, DbId};
+use crate::{Connection, DbId, schema::*, utils};
 use diesel::prelude::*;
 
 #[derive(Serialize, Deserialize, Queryable, Identifiable, Debug, Clone)]
@@ -25,9 +25,18 @@ impl DbFirmware {
             .load::<DbFirmware>(conn)
     }
 
-    pub fn create(conn: &mut Connection, version: String, build: i32) -> QueryResult<DbFirmware> {
+    pub fn create(
+        conn: &mut Connection,
+        version: String,
+        build: i32,
+        firmware_type: String,
+    ) -> QueryResult<DbFirmware> {
         let firmware = diesel::insert_into(firmware::table)
-            .values(&(firmware::version.eq(version), firmware::build.eq(build)))
+            .values((
+                firmware::version.eq(version),
+                firmware::build.eq(build),
+                firmware::firmware_type.eq(firmware_type),
+            ))
             .get_result::<DbFirmware>(conn)?;
         Ok(firmware)
     }
@@ -35,16 +44,5 @@ impl DbFirmware {
     pub fn delete(conn: &mut Connection, id: DbId) -> QueryResult<usize> {
         let result = diesel::delete(firmware::table.filter(firmware::id.eq(id))).execute(conn)?;
         Ok(result)
-    }
-
-    /// Returns the major DSM version (e.g. 6, 7) for the closest firmware <= build.
-    pub fn major_from_build(conn: &mut Connection, build: i32) -> Option<i8> {
-        let fw = firmware::table
-            .filter(firmware::build.le(build))
-            .order(firmware::build.desc())
-            .first::<DbFirmware>(conn)
-            .ok()?;
-        let major = fw.version.split('.').next()?.parse::<i8>().ok()?;
-        Some(major)
     }
 }

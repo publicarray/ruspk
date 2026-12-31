@@ -1,7 +1,7 @@
+use crate::DbId;
 use crate::models::DbLanguage;
 use crate::models::DbVersion;
 use crate::schema::*;
-use crate::DbId;
 
 #[derive(Serialize, Deserialize, Queryable, Associations, Identifiable, Debug, Clone)]
 #[diesel(belongs_to(DbLanguage, foreign_key = language_id))]

@@ -1,95 +1,40 @@
-use crate::utils;
 use crate::AppData;
 use crate::DbId;
-use crate::CACHE_TTL;
-use crate::{models::*, CacheValue};
-use actix_web::{delete, error, get, post, web, Error, HttpRequest, HttpResponse};
+use crate::api::{insert_error, server_error};
+use crate::builds::{self, Delete};
+use crate::models::*;
+use crate::utils;
+use actix_web::{Error, HttpRequest, HttpResponse, delete, error, get, post, web};
 use actix_web_grants::proc_macro::has_any_role;
 use anyhow::Result;
-use std::sync::Arc;
-use std::time::Instant;
 
 /// retrieve all packages
 #[get("/api/package")]
 pub async fn get_all(req: HttpRequest, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
     let (limit, offset, q) = utils::handle_query_parameters(req.query_string());
 
-    let now = Instant::now();
-    let cache_r = &data.cache_r;
-    let key = format!("{}{}{}", &limit, &offset, &q);
-
-    // return from cache
-    if let Some(value) = cache_r.get_one(&key) {
-        trace!("HIT {}ms", now.elapsed().as_millis());
-        debug!("cache age {}", value.insert_time.elapsed().as_secs());
-        if value.insert_time.elapsed().as_secs() < utils::str_to_u64(&CACHE_TTL) {
-            let response = &*value.http_response;
-            return Ok(HttpResponse::Ok()
-                .content_type("application/json")
-                .body(response.to_owned()));
-        }
+    let key = format!("packages|{limit}|{offset}|{q}");
+    if let Some(body) = data.cache.get(&key) {
+        return Ok(HttpResponse::Ok().content_type("application/json").body(body));
     }
-
-    // prepare response (cache miss)
-    let mut conn = data.pool.get().expect("couldn't get db connection from pool");
-    let response = web::block(move || DbPackage::find_all(&mut conn, limit, offset, q)).await;
-    trace!("MISS {}ms", now.elapsed().as_millis());
-    match response {
-        Ok(packages) => {
-            let packages = packages.map_err(|e| {
-                debug!("{}", e);
-                error::ErrorInternalServerError(e)
-            })?;
-
-            let http_response = serde_json::to_string(&packages).unwrap();
-            let value = CacheValue {
-                http_response: Arc::new(http_response),
-                insert_time: Arc::new(Instant::now()),
-            };
-            let cache_w_arc = Arc::clone(&data.cache_w);
-            let mut cache_w = cache_w_arc.lock().unwrap();
-            if cache_r.get(&key).map(|rs| rs.len()).is_none() {
-                cache_w.insert(key, value);
-            } else {
-                cache_w.update(key, value);
-            }
-            cache_w.refresh();
-            Ok(HttpResponse::Ok().json(&packages))
-        }
-        Err(err) => {
-            error!("{}", err);
-            // Err(HttpResponse::NotFound().finish())
-            Err(error::ErrorInternalServerError(err))
-            // match err {
-            //     BlockingError::Error(err) => match err {
-            //         diesel::result::Error::NotFound => {
-            //             debug!("{}", err);
-            //             Err(HttpResponse::NotFound().finish())
-            //         }
-            //         _ => Err(error::ErrorInternalServerError(e)),
-            //     },
-            //     BlockingError::Canceled => Err(error::ErrorInternalServerError(e)),
-            // }
-        }
-    }
+    let shared = data.clone();
+    let generation = data.cache.generation();
+    let packages = web::block(move || anyhow::Ok(DbPackage::find_all(&mut *shared.pool.get()?, limit, offset, q)?))
+        .await?
+        .map_err(server_error)?;
+    let body = web::Bytes::from(serde_json::to_vec(&packages)?);
+    data.cache.insert(generation, key, body.clone());
+    Ok(HttpResponse::Ok().content_type("application/json").body(body))
 }
 
 /// get package by slug
 #[get("/api/package/{name}")]
 pub async fn get(path: web::Path<String>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let package_name = path.into_inner();
-    let mut conn = data.pool.get().expect("couldn't get db connection from pool");
-    let response = web::block(move || DbPackage::find(&mut conn, package_name))
-        .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
-    Ok(HttpResponse::Ok().json(response))
+    let package = web::block(move || anyhow::Ok(DbPackage::find(&mut *data.pool.get()?, path.into_inner())?))
+        .await?
+        .map_err(server_error)?
+        .ok_or_else(|| error::ErrorNotFound("package not found"))?;
+    Ok(HttpResponse::Ok().json(package))
 }
 
 #[derive(Deserialize, Clone)]
@@ -100,8 +45,12 @@ pub struct PostPackage {
 
 /// create a new package
 #[post("/package")]
-#[has_any_role("ADMIN", "PACKAGE_ADMIN", "DEVELOPER")]
+#[has_any_role("ADMIN", "PACKAGE_ADMIN")]
 pub async fn post(post_data: web::Json<PostPackage>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    // the name becomes a directory
+    if !crate::spk::is_valid_package_name(&post_data.name) {
+        return Err(error::ErrorUnprocessableEntity("Invalid package name"));
+    }
     let mut conn = data.pool.get().expect("couldn't get db connection from pool");
     let response =
         web::block(move || DbPackage::create_package(&mut conn, post_data.author_id, post_data.name.clone()))
@@ -110,44 +59,22 @@ pub async fn post(post_data: web::Json<PostPackage>, data: web::Data<AppData>) -
                 debug!("{}", e);
                 error::ErrorInternalServerError(e)
             })?
-            .map_err(|e| {
-                debug!("{}", e);
-                error::ErrorInternalServerError(e)
-            })?;
+            .map_err(insert_error)?;
     Ok(HttpResponse::Ok().json(response))
 }
 
 #[delete("/package")]
-#[has_any_role("ADMIN", "PACKAGE_ADMIN", "DEVELOPER")]
-pub async fn delete(post_data: web::Json<utils::IdType>, app_data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let mut conn = app_data.pool.get().expect("couldn't get db connection from pool");
-    let response = web::block(move || DbPackage::delete(&mut conn, post_data.id))
+#[has_any_role("ADMIN")]
+pub async fn delete(body: web::Json<utils::IdType>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    let rows = builds::delete(data, Delete::Package(body.id))
         .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
-    Ok(HttpResponse::Ok().json(response))
+        .map_err(server_error)?;
+    Ok(HttpResponse::Ok().json(rows))
 }
 
 #[delete("/package/{id}")]
-#[has_any_role("ADMIN", "PACKAGE_ADMIN", "DEVELOPER")]
-pub async fn delete_id(path: web::Path<i32>, app_data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let id = path.into_inner();
-    let mut conn = app_data.pool.get().expect("couldn't get db connection from pool");
-    let response = web::block(move || DbPackage::delete(&mut conn, id))
-        .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
-    Ok(HttpResponse::Ok().json(response))
+#[has_any_role("ADMIN")]
+pub async fn delete_id(id: web::Path<i32>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    let rows = builds::delete(data, Delete::Package(*id)).await.map_err(server_error)?;
+    Ok(HttpResponse::Ok().json(rows))
 }

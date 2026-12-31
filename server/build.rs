@@ -1,4 +1,7 @@
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../migrations/postgres");
+
     #[cfg(all(feature = "sqlite", feature = "mysql"))]
     compile_error!("Can't enable both sqlite and mysql at the same time");
     #[cfg(all(feature = "sqlite", feature = "postgres"))]

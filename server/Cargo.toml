@@ -2,7 +2,7 @@
 name = "ruspk"
 version = "0.1.6"
 authors = ["Sebastian Schmidt <publicarray@users.noreply.github.com>"]
-edition = "2018"
+edition = "2024"
 description= "Rust rewrite of spkrepo's / GET API https://github.com/SynoCommunity/spkrepo"
 keywords = ["synology"]
 repository = "https://github.com/publicarray/ruspk"
@@ -10,7 +10,7 @@ readme = "../README.md"
 license = "GPL-3.0-only"
 build = "build.rs"
 default-run = "ruspk"
-rust-version = "1.31"
+rust-version = "1.101"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [badges]
@@ -37,7 +37,7 @@ env_logger = "0.10.0"
 # diesel = { git = "https://github.com/diesel-rs/diesel",  features = ["chrono", "r2d2"] }
 diesel = { version = "2.0", features = ["chrono", "r2d2"] }
 r2d2 = "0.8"
-# diesel_migrations = "1.4.0"
+diesel_migrations = "2.0"
 # Bundled SQLites
 libsqlite3-sys = { version = "0.26.0", features = ["bundled"], optional = true }
 
@@ -45,14 +45,15 @@ libsqlite3-sys = { version = "0.26.0", features = ["bundled"], optional = true }
 sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-rust", "compression", "allow-experimental-crypto", "allow-variable-time-crypto"] }
 # pgp = "0.7"
 md5 = "0.7"
-async-tar = "0.4"
-# https://github.com/alexcrichton/tar-rs/pull/178
-# https://github.com/alexcrichton/tar-rs/issues/177
-tar = { git = "https://github.com/dvc94ch/tar-rs", branch = "append-entry" }
+tar = "0.4"
+sha1 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+flate2 = "1"
+sha-crypt = { version = "0.5", default-features = false, features = ["simple"] }
 
-tempfile = "3"
 futures = "0.3"
-async-std = "1.12"
 #sanitize-filename = "0.3.0"
 
 regex = "1"
@@ -84,21 +85,18 @@ rustls-pemfile = "1"
 webpki-roots = "*"
 
 # Serialization/Deserialization
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 serde = {version = "1.0", features = ["derive"] }
 serde_derive = "1"
-serde_with = "3.0.0"
 serde_qs = "0.12.0"
-toml = "0.8.0"
 
 # percent encode / url encoding
 percent-encoding = "2"
+form_urlencoded = "1"
 
 #  Date and time
 chrono = { version = "0.4", features = ["serde"] }
 
-evmap = "10"
-evmap-derive = "0.2"
 #actix-ratelimit = "0.3.1" # uses openssl and memcached
 rust-s3 = "0.33"
 lettre = { version = "0.10", features = ["rustls-tls"] }

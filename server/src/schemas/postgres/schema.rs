@@ -18,6 +18,11 @@ table! {
         active -> Bool,
         firmware_min_id -> Int4,
         firmware_max_id -> Nullable<Int4>,
+        changelog -> Nullable<Text>,
+        signed -> Bool,
+        install_wizard -> Nullable<Bool>,
+        upgrade_wizard -> Nullable<Bool>,
+        startable -> Nullable<Bool>,
     }
 }
 
@@ -42,8 +47,8 @@ table! {
 }
 
 table! {
-    description (version_id, language_id) {
-        version_id -> Int4,
+    build_description (build_id, language_id) {
+        build_id -> Int4,
         language_id -> Int4,
         #[sql_name = "description"]
         desc -> Text,
@@ -56,18 +61,6 @@ table! {
         language_id -> Int4,
         #[sql_name = "displayname"]
         name -> Varchar,
-    }
-}
-
-table! {
-    download (id) {
-        id -> Int4,
-        build_id -> Int4,
-        architecture_id -> Int4,
-        firmware_build -> Int4,
-        ip_address -> Varchar,
-        user_agent -> Nullable<Varchar>,
-        date -> Timestamp,
     }
 }
 
@@ -96,7 +89,7 @@ table! {
     language (id) {
         id -> Int4,
         code -> Varchar,
-        name -> Varchar,
+        name -> Nullable<Varchar>,
     }
 }
 
@@ -120,7 +113,7 @@ table! {
     role (id) {
         id -> Int4,
         name -> Varchar,
-        description -> Varchar,
+        description -> Nullable<Varchar>,
     }
 }
 
@@ -166,24 +159,20 @@ table! {
         #[sql_name = "version"]
         ver -> Int4,
         upstream_version -> Varchar,
-        changelog -> Nullable<Text>,
         report_url -> Nullable<Varchar>,
         distributor -> Nullable<Varchar>,
         distributor_url -> Nullable<Varchar>,
         maintainer -> Nullable<Varchar>,
         maintainer_url -> Nullable<Varchar>,
-        install_wizard -> Nullable<Bool>,
-        upgrade_wizard -> Nullable<Bool>,
-        startable -> Nullable<Bool>,
         license -> Nullable<Text>,
         insert_date -> Timestamp,
     }
 }
 
 table! {
-    version_service_dependency (version_id, package_id) {
+    version_service_dependency (version_id, service_id) {
         version_id -> Int4,
-        package_id -> Int4,
+        service_id -> Int4,
     }
 }
 
@@ -192,12 +181,10 @@ joinable!(build -> user (publisher_user_id));
 joinable!(build_architecture -> architecture (architecture_id));
 joinable!(build_architecture -> build (build_id));
 joinable!(buildmanifest -> build (build_id));
-joinable!(description -> language (language_id));
-joinable!(description -> version (version_id));
+joinable!(build_description -> language (language_id));
+joinable!(build_description -> build (build_id));
 joinable!(displayname -> language (language_id));
 joinable!(displayname -> version (version_id));
-joinable!(download -> architecture (architecture_id));
-joinable!(download -> build (build_id));
 joinable!(icon -> version (version_id));
 joinable!(package -> user (author_user_id));
 joinable!(package_user_maintainer -> package (package_id));
@@ -206,7 +193,7 @@ joinable!(screenshot -> package (package_id));
 joinable!(user_role -> role (role_id));
 joinable!(user_role -> user (user_id));
 joinable!(version -> package (package_id));
-joinable!(version_service_dependency -> package (package_id));
+joinable!(version_service_dependency -> service (service_id));
 joinable!(version_service_dependency -> version (version_id));
 
 allow_tables_to_appear_in_same_query!(
@@ -214,9 +201,8 @@ allow_tables_to_appear_in_same_query!(
     build,
     build_architecture,
     buildmanifest,
-    description,
+    build_description,
     displayname,
-    download,
     firmware,
     icon,
     language,

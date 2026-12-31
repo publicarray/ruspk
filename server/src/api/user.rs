@@ -1,7 +1,7 @@
+use crate::AppData;
 use crate::models::*;
 use crate::utils;
-use crate::AppData;
-use actix_web::{delete, error, get, web, Error, HttpRequest, HttpResponse};
+use actix_web::{Error, HttpRequest, HttpResponse, delete, error, get, web};
 use actix_web_grants::proc_macro::has_any_role;
 use anyhow::Result;
 

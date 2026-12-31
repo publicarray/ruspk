@@ -1,23 +1,11 @@
-use std::io::{Read, Write};
-
-use crate::AppData;
-use crate::{models::*, DbId};
-use actix_web::{delete, error, get, post, put, web, Error, HttpRequest, HttpResponse};
-use anyhow::{Context, Result};
-use openpgp::parse::Parse;
-use openpgp::serialize::stream::{Armorer, Message, Signer};
-extern crate serde_derive;
-extern crate serde_qs as qs;
-use crate::filestorage;
-use crate::utils;
-use crate::PGP_KEY_PATH;
-
+use crate::api::{maintainer_scope, server_error};
+use crate::builds::{self, Action, Delete};
+use crate::models::DbBuild;
+use crate::{AppData, DbId, utils};
+use actix_web::{Error, HttpRequest, HttpResponse, delete, error, get, post, put, web};
+use actix_web_grants::permissions::AuthDetails;
 use actix_web_grants::proc_macro::has_any_role;
-use async_std::path::Path;
-use async_std::prelude::*;
-use async_tar::Archive;
-use futures::StreamExt;
-use regex::Regex;
+use actix_web_httpauth::extractors::bearer::BearerAuth;
 
 #[get("/api/build")]
 // pub async fn get_builds(req: HttpRequest, json_data: web::Json<utils::Paginate>, data: web::Data<AppData>) -> Result<HttpResponse, Error>{
@@ -42,293 +30,50 @@ pub async fn get_all(req: HttpRequest, data: web::Data<AppData>) -> Result<HttpR
     Ok(HttpResponse::Ok().json(response))
 }
 
-/// Signs the given message.
-// https://gitlab.com/sequoia-pgp/sequoia/-/tree/main/openpgp/examples
-fn sign(
-    p: &dyn openpgp::policy::Policy,
-    sink: &mut (dyn Write + Send + Sync),
-    plaintext: &[u8],
-    tsk: &openpgp::Cert,
-) -> openpgp::Result<()> {
-    // Get the keypair to do the signing from the Cert.
-    let keypair = tsk
-        .keys()
-        .unencrypted_secret()
-        .with_policy(p, None)
-        .supported()
-        .alive()
-        .revoked(false)
-        .for_signing()
-        .next()
-        .unwrap()
-        .key()
-        .clone()
-        .into_keypair()?;
-
-    // Start streaming an OpenPGP message.
-    let message = Message::new(sink);
-
-    // use ASCII Formatting
-    let message = Armorer::new(message).kind(openpgp::armor::Kind::Signature).build()?;
-
-    // We want to sign a literal data packet using detached signature(s).
-    let mut signer = Signer::new(message, keypair)
-        .detached()
-        .build()
-        .context("Failed to create signer")?;
-
-    // Sign the data.
-    signer.write_all(plaintext).context("Failed to sign data")?;
-
-    // Finalize the OpenPGP message to make sure that all data is written.
-    signer.finalize().context("Failed to write data")?;
-
-    Ok(())
+#[derive(Deserialize)]
+pub struct Selection {
+    #[serde(default)]
+    ids: Vec<DbId>,
+    #[serde(default)]
+    version_ids: Vec<DbId>,
 }
 
-// todo optimisations
-// #[post("/api/build")]
-// spksrc POST new build/package api_key endpoint
-#[post("/packages")]
-pub async fn post(
-    req: HttpRequest,
-    mut body: web::Payload,
-    app_data: web::Data<AppData>,
+async fn run(
+    action: Action,
+    selection: Selection,
+    auth: AuthDetails,
+    token: BearerAuth,
+    data: web::Data<AppData>,
+) -> Result<Vec<builds::Outcome>, Error> {
+    let username = maintainer_scope(&auth, &token)?;
+    let shared = data.clone();
+    let targets = web::block(move || {
+        let mut conn = shared.pool.get()?;
+        anyhow::Ok(builds::select(
+            &mut conn,
+            &selection.ids,
+            &selection.version_ids,
+            username.as_deref(),
+        )?)
+    })
+    .await?
+    .map_err(server_error)?;
+    Ok(builds::run(data, action, targets).await)
+}
+
+/// Run an action on builds, or on all builds of versions. Developers can only
+/// reach packages they maintain. Responds with the outcome for each build.
+#[post("/build/action/{action}")]
+#[has_any_role("ADMIN", "PACKAGE_ADMIN", "DEVELOPER")]
+pub async fn run_action(
+    path: web::Path<Action>,
+    selection: web::Json<Selection>,
+    auth: AuthDetails,
+    token: BearerAuth,
+    data: web::Data<AppData>,
 ) -> Result<HttpResponse, Error> {
-    utils::validate_api_key(&req)?;
-    // read post data / file
-    let tmp_dir = tempfile::TempDir::new()?;
-    let filepath = tmp_dir.path().join("temp.spk"); // fix me (temp name then move /upload file to cdn)
-    let mut f = async_std::fs::File::create(filepath.clone()).await?;
-
-    //-- use memory vs store directly to disk
-    // let mut buf = web::BytesMut::new();
-    // while let Some(chunk) = body.next().await {
-    //     let chunk = chunk?;
-    //     buf.extend_from_slice(&chunk);
-    // }
-    // f.write_all(&buf).await?;
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        f.write_all(&chunk).await?;
-    }
-    f.sync_all().await?;
-    debug!("finished reading body");
-
-    // todo check file is in fact a tar archive
-
-    let mut to_sign = Vec::new();
-    // extract Info file from tar
-    let mut info_contents = String::new();
-    let file = async_std::fs::File::open(filepath.clone()).await?;
-    let archive = Archive::new(file);
-
-    let mut install_wizard = false;
-    let mut uninstall_wizard = false;
-    let mut upgrade_wizard = false;
-    let mut entries = archive.entries().unwrap();
-    while let Some(item) = entries.next().await {
-        let mut f = item.unwrap();
-        debug!("extract tar: {}", f.path().unwrap().display());
-        if f.path().unwrap() == Path::new("INFO") {
-            f.read_to_string(&mut info_contents).await?;
-            debug!("INFO: {}", &info_contents);
-            f.read_to_end(&mut to_sign).await?;
-        }
-        if f.path().unwrap() == Path::new("LICENSE") {
-            f.read_to_end(&mut to_sign).await?;
-        }
-        if f.path().unwrap() == Path::new("PACKAGE_ICON_256.PNG") {
-            f.unpack_in(tmp_dir.path()).await?;
-        }
-        if Regex::new(r"^PACKAGE_ICON(?:_(?P<size>120|256))?\.PNG$")
-            .unwrap()
-            .is_match(f.path().unwrap().to_str().unwrap())
-        {
-            f.read_to_end(&mut to_sign).await?;
-        }
-        if f.path().unwrap() == Path::new("WIZARD_UIFILES/install_uifile") {
-            install_wizard = true;
-        }
-        if f.path().unwrap() == Path::new("WIZARD_UIFILES/uninstall_uifile") {
-            uninstall_wizard = true;
-        }
-        if f.path().unwrap() == Path::new("WIZARD_UIFILES/upgrade_uifile") {
-            upgrade_wizard = true;
-        }
-        if Regex::new(r"^WIZARD_UIFILES/(?P<process>install|upgrade|uninstall)_uifile(?:_[a-z]{3})?(?:\.sh)?$")
-            .unwrap()
-            .is_match(f.path().unwrap().to_str().unwrap())
-        {
-            f.read_to_end(&mut to_sign).await?;
-        }
-        if Regex::new(r"^conf/.+$")
-            .unwrap()
-            .is_match(f.path().unwrap().to_str().unwrap())
-        {
-            f.read_to_end(&mut to_sign).await?;
-        }
-        if f.path().unwrap() == Path::new("package.tgz") {
-            f.read_to_end(&mut to_sign).await?;
-        }
-        if Regex::new(r"^scripts/.+$")
-            .unwrap()
-            .is_match(f.path().unwrap().to_str().unwrap())
-        {
-            f.read_to_end(&mut to_sign).await?;
-        }
-    }
-
-    // OpenPGP
-    // only sign if file at &PGP_KEY_PATH exists
-    if std::path::Path::new(&*PGP_KEY_PATH).exists() {
-        debug!("siging..");
-        let tsk = openpgp::Cert::from_file(&*PGP_KEY_PATH)
-            .context("Failed to read key")
-            .unwrap();
-        let p = &crate::openpgp::policy::StandardPolicy::new();
-        // syno_signature.asc
-        // let sig_buf = String::new();
-        //let sig_buf = Vec::new();
-        //let mut signature_file = std::io::Cursor::new(sig_buf);
-        let _signature_filepath = tmp_dir.path().join("syno_signature.asc");
-        let mut signature_file = std::fs::File::create("syno_signature.asc")?;
-        match sign(p, &mut signature_file, &to_sign, &tsk) {
-            Err(err) => panic!("{:?}", err),
-            Ok(_sig) => (),
-        };
-
-        //let signature = String::from_utf8(sig_buf).unwrap();
-        let mut signature = String::new();
-        let mut sig_file = std::fs::File::open("syno_signature.asc")?;
-        //signature_file.read_to_string(&mut signature)?;
-        sig_file.read_to_string(&mut signature)?;
-
-        let client: awc::Client = awc::Client::builder()
-            .connector(awc::Connector::new().rustls(std::sync::Arc::new(utils::rustls_client_config())))
-            .finish();
-
-        debug!("signature:{}", signature);
-        let res = client
-            .post(&*crate::GNUPG_TIMESTAMP_URL)
-            .insert_header(("User-Agent", "ruspk/1.0"))
-            .insert_header(("Content-Type", "multipart/form-data; boundary=X-BOUNDARY"))
-            .send_body(format!(
-                "{}{}{}",
-                "--X-BOUNDARY\r\nContent-Disposition: form-data; name=\"file\"; filename=\"syno_signature.asc\"\r\n",
-                signature,
-                "\r\n--X-BOUNDARY--\r\n"
-            ))
-            .await;
-
-        debug!("Response: {:?}", res);
-        if res.is_ok() {
-            let body = res.unwrap().body().await?;
-            if body.is_ascii() {
-                let body_str = std::str::from_utf8(&body).unwrap();
-                debug!("Response: {}", body_str);
-                let mut signature_file = std::fs::File::create("syno_signature2.asc")?;
-                signature_file.write_all(&body)?;
-
-                let file1 = std::fs::File::open(filepath.clone())?; // new write file handler
-                let mut input = tar::Archive::new(file1);
-
-                let filepath_tmp = tmp_dir.path().join("temp2.spk");
-                let file = std::fs::File::create(filepath_tmp.clone())?; // new write file handler
-                let mut builder = tar::Builder::new(file);
-                builder.append_archive(&mut input).unwrap();
-                builder
-                    .append_file(
-                        "syno_signature.asc",
-                        &mut std::fs::File::open("syno_signature2.asc").unwrap(),
-                    )
-                    .unwrap();
-                builder.finish().unwrap();
-                debug!("copy archive");
-                async_std::fs::copy(filepath_tmp, filepath.clone()).await?;
-            }
-        }
-    } else {
-        debug!("Not siging the file, no sining key found!");
-    }
-
-    // convert to booleans hack
-    info_contents = info_contents
-        .replace("=\"yes\"", "=true")
-        .replace("=\"Yes\"", "=true")
-        .replace("=\"YES\"", "=true")
-        .replace("=\"no\"", "=false")
-        .replace("=\"No\"", "=false")
-        .replace("=\"NO\"", "=false");
-
-    // serialise info file to a struct
-    let info: Info = toml::from_str(&info_contents).unwrap();
-    debug!("Info serialised: {:?}", info);
-    let icon256path: std::path::PathBuf = tmp_dir.path().join("PACKAGE_ICON_256.PNG");
-    // move file
-    let fs_response = match filestorage::store_file(&info, filepath, icon256path).await {
-        Ok(_) => Ok(()),
-        Err(e) => {
-            error!("Could not save file: {:?}", e);
-            Err(e)
-        }
-    };
-    debug!("File saved! {:?}", fs_response);
-
-    // serialise info file to a struct & save info into database
-    //    let response = "not saved, please uncomment me";
-    let mut conn = app_data.pool.get().expect("couldn't get db connection from pool");
-    let response =
-        web::block(move || DbBuild::create_build(&mut conn, info, install_wizard, uninstall_wizard, upgrade_wizard))
-            .await
-            .map_err(|e| {
-                debug!("{}", e);
-                error::ErrorInternalServerError(e)
-            })?
-            .map_err(|e| {
-                debug!("{}", e);
-                // error::ErrorConflict(e)
-                error::ErrorInternalServerError(e)
-            })?;
-    Ok(HttpResponse::Ok().json(response))
-}
-
-#[delete("/build")]
-// pub async fn get_builds(req: HttpRequest, json_data: web::Json<utils::Paginate>, data: web::Data<AppData>) -> Result<HttpResponse, Error>{
-#[has_any_role("ADMIN", "PACKAGE_ADMIN")]
-pub async fn delete(post_data: web::Json<utils::IdType>, app_data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let mut conn = app_data.pool.get().expect("couldn't get db connection from pool");
-    let response = web::block(move || DbBuild::delete(&mut conn, post_data.id))
-        .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
-
-    Ok(HttpResponse::Ok().json(response))
-}
-
-#[delete("/build/{id}")]
-#[has_any_role("ADMIN", "PACKAGE_ADMIN")]
-pub async fn delete_id(path: web::Path<i32>, app_data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let id = path.into_inner();
-    let mut conn = app_data.pool.get().expect("couldn't get db connection from pool");
-    let response = web::block(move || DbBuild::delete(&mut conn, id))
-        .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
-
-    Ok(HttpResponse::Ok().json(response))
+    let outcomes = run(path.into_inner(), selection.into_inner(), auth, token, data).await?;
+    Ok(HttpResponse::Ok().json(outcomes))
 }
 
 #[derive(Deserialize)]
@@ -337,21 +82,45 @@ pub struct BuildActive {
     active: bool,
 }
 
-// #[put("/build")]
+/// Switch a single build on or off
 #[put("/build/active")]
 #[has_any_role("ADMIN", "PACKAGE_ADMIN", "DEVELOPER")]
-pub async fn active(post_data: web::Json<BuildActive>, app_data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let mut conn = app_data.pool.get().expect("couldn't get db connection from pool");
-    let response = web::block(move || DbBuild::active(&mut conn, post_data.id, post_data.active))
-        .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
+pub async fn active(
+    body: web::Json<BuildActive>,
+    auth: AuthDetails,
+    token: BearerAuth,
+    data: web::Data<AppData>,
+) -> Result<HttpResponse, Error> {
+    let action = if body.active {
+        Action::Activate
+    } else {
+        Action::Deactivate
+    };
+    let selection = Selection {
+        ids: vec![body.id],
+        version_ids: Vec::new(),
+    };
+    match run(action, selection, auth, token, data).await?.pop() {
+        None => Err(error::ErrorNotFound("build not found")),
+        Some(outcome) if outcome.status == "ok" => {
+            Ok(HttpResponse::Ok().json(serde_json::json!({ "id": body.id, "active": body.active })))
+        }
+        Some(outcome) => Ok(HttpResponse::Conflict().json(outcome)),
+    }
+}
 
-    Ok(HttpResponse::Ok().json(response))
+#[delete("/build")]
+#[has_any_role("ADMIN")]
+pub async fn delete(body: web::Json<utils::IdType>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    let rows = builds::delete(data, Delete::Build(body.id))
+        .await
+        .map_err(server_error)?;
+    Ok(HttpResponse::Ok().json(rows))
+}
+
+#[delete("/build/{id}")]
+#[has_any_role("ADMIN")]
+pub async fn delete_id(id: web::Path<DbId>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    let rows = builds::delete(data, Delete::Build(*id)).await.map_err(server_error)?;
+    Ok(HttpResponse::Ok().json(rows))
 }

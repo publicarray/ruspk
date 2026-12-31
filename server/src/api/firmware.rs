@@ -1,7 +1,8 @@
+use crate::AppData;
+use crate::api::insert_error;
 use crate::models::*;
 use crate::utils;
-use crate::AppData;
-use actix_web::{error, get, post, web, Error, HttpRequest, HttpResponse};
+use actix_web::{Error, HttpRequest, HttpResponse, error, get, post, web};
 use actix_web_grants::proc_macro::has_any_role;
 use anyhow::Result;
 
@@ -27,21 +28,30 @@ pub async fn get_all(req: HttpRequest, data: web::Data<AppData>) -> Result<HttpR
 pub struct CreateFirmware {
     version: String,
     build: i32,
+    #[serde(rename = "type", default = "dsm")]
+    firmware_type: String,
+}
+fn dsm() -> String {
+    "dsm".to_string()
 }
 
 #[post("/firmware")]
-#[has_any_role("ADMIN", "PACKAGE_ADMIN", "DEVELOPER")]
+#[has_any_role("ADMIN", "PACKAGE_ADMIN")]
 pub async fn post(post_data: web::Json<CreateFirmware>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
     let mut conn = data.pool.get().expect("couldn't get db connection from pool");
-    let response = web::block(move || DbFirmware::create(&mut conn, post_data.version.clone(), post_data.build))
-        .await
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?
-        .map_err(|e| {
-            debug!("{}", e);
-            error::ErrorInternalServerError(e)
-        })?;
+    let response = web::block(move || {
+        DbFirmware::create(
+            &mut conn,
+            post_data.version.clone(),
+            post_data.build,
+            post_data.firmware_type.clone(),
+        )
+    })
+    .await
+    .map_err(|e| {
+        debug!("{}", e);
+        error::ErrorInternalServerError(e)
+    })?
+    .map_err(insert_error)?;
     Ok(HttpResponse::Ok().json(response))
 }

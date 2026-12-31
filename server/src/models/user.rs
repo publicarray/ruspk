@@ -1,18 +1,17 @@
 use crate::DbId;
 use crate::{
-    models::{DbRole, UserRole},
     Connection,
+    models::{DbRole, UserRole},
 };
 use crate::{schema::*, utils};
 use chrono::NaiveDateTime;
+use diesel::Connection as _;
 use diesel::prelude::*;
 
-use bcrypt::verify;
-extern crate bcrypt;
 use anyhow::Result;
 
 use rand::distributions::Alphanumeric;
-use rand::{thread_rng, Rng};
+use rand::{Rng, thread_rng};
 
 #[derive(Serialize, Deserialize, Identifiable, Queryable, Debug, Clone)]
 #[diesel(table_name = user)]
@@ -71,7 +70,7 @@ impl User {
     pub fn find_all(conn: &mut Connection, limit: i64, offset: i64, search_term: String) -> QueryResult<Vec<User>> {
         user::table
             .order(user::id.desc())
-            .filter(user::username.like(utils::fuzzy_search(&search_term)))
+            .filter(user::username.ilike(utils::fuzzy_search(&search_term)))
             .limit(limit)
             .offset(offset)
             .select((user::id, user::username, user::email, user::active, user::confirmed_at))
@@ -79,18 +78,29 @@ impl User {
     }
 
     pub fn delete(conn: &mut Connection, id: DbId) -> QueryResult<usize> {
-        let result = diesel::delete(user::table.filter(user::id.eq(id))).execute(conn)?;
-        Ok(result)
+        conn.transaction(|conn| {
+            diesel::delete(user_role::table.filter(user_role::user_id.eq(id))).execute(conn)?;
+            diesel::delete(package_user_maintainer::table.filter(package_user_maintainer::user_id.eq(id)))
+                .execute(conn)?;
+            diesel::update(build::table.filter(build::publisher_user_id.eq(id)))
+                .set(build::publisher_user_id.eq(None::<DbId>))
+                .execute(conn)?;
+            diesel::delete(user::table.filter(user::id.eq(id))).execute(conn)
+        })
+    }
+
+    /// Returns the new key, or `None` if there is no such active user.
+    pub fn generate_api_key(conn: &mut Connection, username: &str) -> QueryResult<Option<String>> {
+        // 32 random bytes as hex, like spkrepo
+        let bytes: [u8; 32] = rand::rngs::OsRng.r#gen();
+        let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let rows = diesel::update(user::table.filter(user::username.eq(username).and(user::active.eq(true))))
+            .set(user::api_key.eq(&key))
+            .execute(conn)?;
+        Ok((rows == 1).then_some(key))
     }
 
     // Auth
-    pub fn validate_api_key(conn: &mut Connection, key: String) -> QueryResult<User> {
-        user::table
-            .filter(user::api_key.eq(key).and(user::active.eq(true)))
-            .select((user::id, user::username, user::email, user::active, user::confirmed_at))
-            .first::<User>(conn)
-    }
-
     pub fn get(conn: &mut Connection, username: String) -> Result<UserRolesWithKey> {
         let mut user = Self::find_user(conn, &Some(username), &None)?;
         user.remove_password_from_output(); //todo fix me
@@ -154,18 +164,8 @@ impl User {
         email: &Option<String>,
         password: &str,
     ) -> Result<(UserWithKey, Vec<DbRole>)> {
-        // let hashed_password = bcrypt::hash(password, 12)?;
-        // debug!("{:?}", hashed_password);
         let mut user = Self::find_user(conn, username, email)?;
-        debug!("{:?}", user);
-        debug!(
-            "{:?} | {:?}  | {:?}",
-            password,
-            &user.password,
-            bcrypt::hash(password, 12)
-        );
-        let valid = verify(password, &user.password)?;
-        debug!("{:?} | {:?} | {:?}", password, &user.password, valid);
+        let valid = crate::password::verify(password, &user.password);
         if valid {
             user.remove_password_from_output(); //todo fix me
             let roles = UserRole::belonging_to(&user)
@@ -181,9 +181,6 @@ impl User {
     }
 
     pub fn send_reset_link(conn: &mut Connection, email: &String) -> Result<(UserWithKey, Vec<DbRole>)> {
-        // let hashed_password = bcrypt::hash(password, 12)?;
-        // debug!("{:?}", hashed_password);
-
         let user = user::table
             .filter(user::email.eq(email).and(user::active.eq(true)))
             .select((
@@ -197,65 +194,16 @@ impl User {
             ))
             .first::<UserWithKey>(conn)?;
 
-        debug!("{:?}", user);
-
         let token: String = thread_rng()
             .sample_iter(&Alphanumeric)
             .take(30)
             .map(char::from)
             .collect();
-        debug!("Password Reset Token: {:?}", token);
         // todo: save token to db
         let message = format!("Password Reset URL: https://127.0.0.1:8080/reset?t={}", token);
 
         utils::send_email(message, "Synocommunity: Password Reset", &user.email);
 
-        Err(diesel::result::Error::NotFound.into())
-    }
-    
-    // pub fn reset_password_from_token(conn: &mut Connection, password: &str, token: &str) {
-    //     user::table
-    //             .filter(user::token.eq(token).and(user::active.eq(true)))
-    //             .select((
-    //                 user::id,
-    //                 user::username,
-    //                 user::password,
-    //                 user::email,
-    //                 user::active,
-    //                 user::api_key,
-    //                 user::confirmed_at,
-    //             ))
-    //             .first::<UserWithKey>(conn)?;
-    // }
-
-    pub fn reset(
-        conn: &mut Connection,
-        username: &Option<String>,
-        email: &Option<String>,
-        new_password: &str,
-        _reset_token: &str,
-    ) -> Result<(UserWithKey, Vec<DbRole>)> {
-        // let hashed_password = bcrypt::hash(password, 12)?;
-        // debug!("{:?}", hashed_password);
-        let mut user = Self::find_user(conn, username, email)?;
-
-        debug!("{:?}", user);
-        debug!(
-            "{:?} | {:?}  | {:?}",
-            new_password,
-            &user.password,
-            bcrypt::hash(new_password, 12)
-        );
-        let valid = verify(new_password, &user.password)?;
-        debug!("{:?} | {:?} | {:?}", new_password, &user.password, valid);
-        if valid {
-            user.remove_password_from_output(); //todo fix me
-            let roles = UserRole::belonging_to(&user)
-                .inner_join(role::table)
-                .select((role::id, role::name, role::description))
-                .load::<DbRole>(conn)?;
-            return Ok((user, roles));
-        }
         Err(diesel::result::Error::NotFound.into())
     }
 }

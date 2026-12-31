@@ -1,5 +1,5 @@
-use actix_web::error::ErrorUnauthorized;
 use actix_web::Error;
+use actix_web::error::ErrorUnauthorized;
 use chrono::{Duration, Utc};
 use jsonwebtoken::{self, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use lazy_static::lazy_static;
@@ -16,7 +16,7 @@ lazy_static! {
 }
 
 use rand::distributions::Alphanumeric;
-use rand::{thread_rng, Rng};
+use rand::{Rng, thread_rng};
 pub fn generate_secret() -> String {
     let mut rng = thread_rng();
     let s: String = (&mut rng)
@@ -24,7 +24,6 @@ pub fn generate_secret() -> String {
         .take(512 / 4) // secret length (512 bits / 4 [2 hex chars])
         .map(char::from)
         .collect();
-    trace!("secret {:?}", s);
     s
 }
 

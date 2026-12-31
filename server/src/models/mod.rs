@@ -1,11 +1,9 @@
-use crate::schema::*;
 use crate::DbId;
+use crate::schema::*;
 
 mod architecture;
 mod build;
-mod description;
 mod displayname;
-mod download;
 mod firmware;
 mod icon;
 #[cfg(feature = "postgres")]
@@ -29,9 +27,7 @@ mod version;
 
 pub use self::architecture::*;
 pub use self::build::*;
-pub use self::description::*;
 pub use self::displayname::*;
-pub use self::download::*;
 pub use self::firmware::*;
 pub use self::icon::*;
 #[cfg(feature = "postgres")]
@@ -87,9 +83,9 @@ pub struct UserRole {
 }
 
 #[derive(Serialize, Deserialize, Queryable, Identifiable, Debug, Clone)]
-#[diesel(primary_key(version_id, package_id))]
+#[diesel(primary_key(version_id, service_id))]
 #[diesel(table_name = version_service_dependency)]
 pub struct DbVersionServiceDependency {
     pub version_id: DbId,
-    pub package_id: DbId,
+    pub service_id: DbId,
 }

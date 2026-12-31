@@ -1,6 +1,6 @@
+use crate::Connection;
 use crate::models::DbVersion;
 use crate::schema::*;
-use crate::Connection;
 use crate::{DbId, URL};
 use diesel::prelude::*;
 
