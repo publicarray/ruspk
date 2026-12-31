@@ -68,6 +68,7 @@ try:
     for path in ("/", "/packages", "/package/git", "/admin"):
         status, headers = fetch(UI + path)
         check(f"page {path}", status == 200 and headers["Cache-Control"] == "no-cache" and headers["X-Frame-Options"] == "SAMEORIGIN"
+              and headers["Cross-Origin-Opener-Policy"] == "same-origin"
               and "script-src 'self'" in headers["Content-Security-Policy"], (status, headers.items()))
     page = urllib.request.urlopen(UI + "/").read().decode()
     check("no inline scripts or styles", not re.search(r"<script(?![^>]*src=)|<style|style=", page), page)

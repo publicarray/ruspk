@@ -73,6 +73,12 @@ pub fn add<B>(response: &mut ServiceResponse<B>) {
         HeaderName::from_static("permissions-policy"),
         "geolocation=(), microphone=(), camera=()",
     );
+    // not in spkrepo: other sites that open ruspk get no access to its window
+    set_default(
+        headers,
+        HeaderName::from_static("cross-origin-opener-policy"),
+        "same-origin",
+    );
     if secure {
         set_default(
             headers,
