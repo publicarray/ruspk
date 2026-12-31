@@ -13,3 +13,4 @@ secret-key
 *.dump
 perf.data*
 profile.json
+*.sql

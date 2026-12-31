@@ -1,7 +1,7 @@
 #!/bin/bash
 # Start throwaway containers: PostgreSQL with a copy of a spkrepo database,
 # spkrepo itself and an S3 server, plus ruspk on the same data.
-#   up.sh DUMP    pg_dump -Fc of a spkrepo database (any revision)
+#   up.sh DUMP    pg_dump of a spkrepo database (any revision), -Fc or plain
 #   up.sh down    remove everything again
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,7 +32,12 @@ docker run -d --rm --name $name-s3 --user "$(id -u):$(id -g)" -p 127.0.0.1:55900
     -e ROOT_ACCESS_KEY=minio -e ROOT_SECRET_KEY=minio12345 versity/versitygw --iam-dir /tmp posix --nometa /data >/dev/null
 psql() { docker exec -i $name-pg psql -U ruspk -d spkrepo -q -v ON_ERROR_STOP=1 "$@"; }
 for _ in $(seq 60); do docker exec $name-pg pg_isready -h 127.0.0.1 -U ruspk >/dev/null && break; sleep .5; done
-docker exec -i $name-pg pg_restore --no-owner -U ruspk -d spkrepo < "$dump"
+if [ "$(head -c 5 "$dump")" = PGDMP ]; then
+    docker exec -i $name-pg pg_restore --no-owner -U ruspk -d spkrepo < "$dump"
+else
+    # plain SQL, without the roles and settings of the original server
+    grep -avE '^(ALTER .* OWNER TO |ALTER DEFAULT PRIVILEGES |(CREATE|ALTER) (DATABASE|ROLE) |GRANT |REVOKE |\\(un)?restrict )' "$dump" | psql > /dev/null
+fi
 DATABASE_URL=postgresql://ruspk:ruspk@127.0.0.1:55432/spkrepo "$bin" migrate
 run=(--network $name -v "$dir/cfg:/cfg:ro" -e SPKREPO_CONFIG=/cfg/conf.py
      -e SPKREPO_SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://ruspk:ruspk@$name-pg/spkrepo)

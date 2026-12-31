@@ -28,6 +28,9 @@ services:
       DATABASE_URL: postgresql://ruspk:ruspk@ruspk_db/ruspk
       LISTEN: 0.0.0.0
       PORT: 8080
+      # without a value: taken from .env, or left out if it is not there
+      PASSWORD_SALT:
+      JWT_SECRET:
     ports:
       - 8080:8080
     logging:

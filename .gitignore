@@ -18,3 +18,5 @@ packages/*
 gnupg
 .yarn
 /db-data*/
+
+/*.sql
