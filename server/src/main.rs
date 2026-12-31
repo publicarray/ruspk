@@ -253,6 +253,7 @@ async fn main() -> std::io::Result<()> {
             .service(package::get_all)
             // home /package detail view
             .service(package::get)
+            .service(package::get_architectures)
             .service(version::get_all)
             .service(build::get_all)
             // admin api

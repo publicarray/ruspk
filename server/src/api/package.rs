@@ -8,33 +8,62 @@ use actix_web::{Error, HttpRequest, HttpResponse, delete, error, get, post, put,
 use actix_web_grants::proc_macro::has_any_role;
 use anyhow::Result;
 
-/// retrieve all packages
-#[get("/api/package")]
-pub async fn get_all(req: HttpRequest, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let (limit, offset, q) = utils::handle_query_parameters(req.query_string());
+#[derive(Deserialize)]
+pub struct Filter {
+    arch: Option<String>,
+}
 
-    let key = format!("packages|{limit}|{offset}|{q}");
+/// Packages, optionally only those for one architecture (`?arch=`)
+#[get("/api/package")]
+pub async fn get_all(
+    req: HttpRequest,
+    filter: web::Query<Filter>,
+    data: web::Data<AppData>,
+) -> Result<HttpResponse, Error> {
+    let (limit, offset, q) = utils::handle_query_parameters(req.query_string());
+    let arch = filter.into_inner().arch.filter(|arch| !arch.is_empty());
+    let arch = arch.map(|arch| crate::kernel::arch_from_syno(&arch).to_string());
+
+    let key = format!("packages|{limit}|{offset}|{arch:?}|{q}");
     if let Some(body) = data.cache.get(&key) {
         return Ok(HttpResponse::Ok().content_type("application/json").body(body));
     }
     let shared = data.clone();
     let generation = data.cache.generation();
-    let packages = web::block(move || anyhow::Ok(DbPackage::find_all(&mut *shared.pool.get()?, limit, offset, q)?))
-        .await?
-        .map_err(server_error)?;
+    let packages = web::block(move || {
+        let conn = &mut *shared.pool.get()?;
+        if let Some(arch) = &arch
+            && !DbArchitecture::codes(conn)?.contains(arch)
+        {
+            return Ok(None);
+        }
+        anyhow::Ok(Some(DbPackage::find_all(conn, limit, offset, q, arch.as_deref())?))
+    })
+    .await?
+    .map_err(server_error)?
+    .ok_or_else(|| error::ErrorNotFound("unknown architecture"))?;
     let body = web::Bytes::from(serde_json::to_vec(&packages)?);
     data.cache.insert(generation, key, body.clone());
     Ok(HttpResponse::Ok().content_type("application/json").body(body))
 }
 
-/// get package by slug
+/// A package with its screenshots, versions and builds
 #[get("/api/package/{name}")]
 pub async fn get(path: web::Path<String>, data: web::Data<AppData>) -> Result<HttpResponse, Error> {
-    let package = web::block(move || anyhow::Ok(DbPackage::find(&mut *data.pool.get()?, path.into_inner())?))
+    let package = web::block(move || DbPackage::find(&mut *data.pool.get()?, &path))
         .await?
         .map_err(server_error)?
         .ok_or_else(|| error::ErrorNotFound("package not found"))?;
     Ok(HttpResponse::Ok().json(package))
+}
+
+/// Codes of the architectures that packages can be filtered by
+#[get("/api/architectures")]
+pub async fn get_architectures(data: web::Data<AppData>) -> Result<HttpResponse, Error> {
+    let codes = web::block(move || anyhow::Ok(DbArchitecture::codes(&mut *data.pool.get()?)?))
+        .await?
+        .map_err(server_error)?;
+    Ok(HttpResponse::Ok().json(codes))
 }
 
 /// All packages with their author and maintainers, also those without versions

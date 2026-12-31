@@ -52,15 +52,3 @@ export async function login(email, password) {
 export async function changePassword(password, new_password) {
     localStorage.setItem(TOKEN, await post("/api/profile/password", { password, new_password }));
 }
-
-/** All results of a paginated list, for one package. */
-export async function getAllOf(resource, name) {
-    const size = 100;
-    const rows = [];
-    for (let page = 1; ; page++) {
-        const batch = await get(`/api/${resource}?${new URLSearchParams({ q: name, page, size })}`);
-        // the search also finds packages with similar names
-        rows.push(...batch.filter((row) => row.package === name));
-        if (batch.length < size) return rows;
-    }
-}

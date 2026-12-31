@@ -131,7 +131,7 @@ frontend/           # web UI: public pages and admin
 
 **PGP signing**: Optional. If `PGP_KEY_PATH` file exists at startup, server loads the key and includes a `keyrings` field in `/nas` responses so DSM can verify package signatures.
 
-**Web UI**: `ui.rs` serves `UI_PATH` (default `frontend/dist`) for everything that is neither a route nor a repository file. `/` is the UI without query parameters and the package list with them. New top-level pages must be added to `PAGES` in `ui.rs`. The UI uses the API of the same host unless built with `VITE_API_URL`; package files come from `VITE_CDN_URL`. The token is stored in `localStorage` as `jwt`.
+**Web UI**: `ui.rs` serves `UI_PATH` (default `frontend/dist`) for everything that is neither a route nor a repository file. `GET /api/package?arch=` and `GET /api/package/{name}` have everything for the package pages. The chosen device is kept in the address and `localStorage` (`arch.js`); `data/syno-models.json` maps models to architectures and is copied from spkrepo. `/` is the UI without query parameters and the package list with them. New top-level pages must be added to `PAGES` in `ui.rs`. The UI uses the API of the same host unless built with `VITE_API_URL`; package files come from `VITE_CDN_URL`. The token is stored in `localStorage` as `jwt`.
 
 ### ENV vars (`.env`)
 

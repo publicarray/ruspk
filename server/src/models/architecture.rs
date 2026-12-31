@@ -31,6 +31,15 @@ impl DbArchitecture {
             .load::<DbArchitecture>(conn)
     }
 
+    /// All codes of devices. Packages for "noarch" run on every device.
+    pub fn codes(conn: &mut Connection) -> QueryResult<Vec<String>> {
+        architecture::table
+            .filter(architecture::code.ne("noarch"))
+            .order(architecture::code)
+            .select(architecture::code)
+            .load(conn)
+    }
+
     pub fn find_by_id(i: DbId, conn: &mut Connection) -> QueryResult<DbArchitecture> {
         architecture::table.find(i).get_result::<DbArchitecture>(conn)
     }

@@ -10,7 +10,7 @@ import Field from "../../components/field";
 import Modal from "../../components/modal";
 import Search from "../../components/search";
 import Select from "../../components/select";
-import { formatDate } from "../../format";
+import { formatBoolean, formatDate } from "../../format";
 import { useProfile } from "../../profile";
 
 export default function AdminPackagePage() {
@@ -25,6 +25,9 @@ export default function AdminPackagePage() {
         { header: "Name", cell: (row) => row.name },
         { header: "Author", cell: (row) => row.author?.username },
         { header: "Maintainers", cell: (row) => row.maintainers.map((user) => user.username).join(", ") },
+        { header: "Downloads", cell: (row) => row.download_count.toLocaleString() },
+        { header: "Last 90 days", cell: (row) => row.recent_download_count.toLocaleString() },
+        { header: "Archived", cell: (row) => formatBoolean(row.archived) },
         { header: "Insert Date", cell: (row) => formatDate(row.insert_date) },
         {
             header: "Actions",
