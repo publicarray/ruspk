@@ -108,6 +108,23 @@ Settings for the build, as environment variables or Docker build arguments:
   of ruspk itself.
 - `VITE_API_URL`: the URL of ruspk, only needed to host the UI somewhere else.
 
+#### Cloudflare Pages
+
+Pages can host the UI while ruspk runs elsewhere. Settings of the Pages project:
+
+| Setting | Value |
+|---|---|
+| Production branch | `wip` |
+| Framework preset | None |
+| Root directory | `frontend` |
+| Build command | `npm run build` |
+| Build output directory | `dist` |
+| Variable `VITE_API_URL` | HTTPS address of ruspk, for example `https://ruspk.example.com` |
+
+The Node.js version comes from `frontend/.node-version`. Remove the compatibility
+flag `nodejs_compat` if it is set, only the previous Next.js version needed it.
+Set `PUBLIC_URL` of ruspk to the address of the site, for the links in mails.
+
 ### Accounts
 
 Create the first administrator on the command line. It asks for a name, an
